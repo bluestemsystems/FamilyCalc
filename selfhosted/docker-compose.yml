@@ -1,0 +1,21 @@
+services:
+  familycalc:
+    build: .
+    image: familycalc
+    container_name: familycalc
+    ports:
+      - "8765:8765"
+    volumes:
+      - familycalc-data:/app/data
+    restart: unless-stopped
+    environment:
+      # Leave BOTH unset for OPEN MODE: a single shared data.json, no login.
+      # Set ADMIN_PASSWORD to switch on MULTI-USER MODE (per-user data + /admin).
+      ADMIN_PASSWORD: "change-me"
+      # Set to "true" when the browser reaches the app over HTTPS directly.
+      # Leave "false" behind a TLS-terminating reverse proxy (Nginx Proxy Manager,
+      # Caddy, Cloudflare, etc.).
+      COOKIE_SECURE: "false"
+
+volumes:
+  familycalc-data:

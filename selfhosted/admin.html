@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Family Calculator — Admin</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #f5f2ee;
+      --surface: #fff;
+      --border: #ddd;
+      --ink: #1a1a1a;
+      --ink-light: #666;
+      --accent: #7c3f2f;
+      --accent-hover: #5e2f22;
+      --danger: #c0392b;
+      --danger-hover: #96281b;
+      --success: #27ae60;
+      --radius: 6px;
+      --font: 'Georgia', serif;
+      --mono: 'Courier New', monospace;
+    }
+
+    body {
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: var(--accent);
+      color: #fff;
+      padding: 16px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    header h1 { font-size: 18px; font-weight: normal; letter-spacing: .04em; }
+    header span { font-size: 12px; opacity: .7; font-family: var(--mono); }
+
+    main {
+      flex: 1;
+      max-width: 560px;
+      margin: 48px auto;
+      padding: 0 16px;
+      width: 100%;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      margin-bottom: 24px;
+    }
+
+    .card h2 {
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--ink-light);
+      margin-bottom: 20px;
+    }
+
+    label {
+      display: block;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--ink-light);
+      margin-bottom: 6px;
+      margin-top: 14px;
+    }
+
+    label:first-of-type { margin-top: 0; }
+
+    input {
+      display: block;
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-size: 14px;
+      font-family: var(--mono);
+      background: var(--bg);
+      color: var(--ink);
+      outline: none;
+      transition: border-color .15s;
+    }
+
+    input:focus { border-color: var(--accent); }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 18px;
+      border: none;
+      border-radius: var(--radius);
+      font-size: 13px;
+      font-family: var(--font);
+      cursor: pointer;
+      transition: background .15s;
+    }
+
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger  { background: var(--danger); color: #fff; padding: 5px 12px; font-size: 12px; }
+    .btn-danger:hover { background: var(--danger-hover); }
+    .btn-secondary { background: transparent; color: var(--ink-light); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: var(--bg); }
+
+    .btn-row { display: flex; gap: 10px; margin-top: 18px; align-items: center; }
+
+    .msg {
+      font-size: 13px;
+      padding: 8px 12px;
+      border-radius: var(--radius);
+      margin-top: 12px;
+    }
+    .msg.error   { background: #fdecea; color: var(--danger); }
+    .msg.success { background: #eafaf1; color: var(--success); }
+
+    .user-list { list-style: none; }
+    .user-list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+      font-family: var(--mono);
+    }
+    .user-list li:last-child { border-bottom: none; }
+    .user-list .empty { color: var(--ink-light); font-size: 13px; font-family: var(--font); padding: 8px 0; }
+
+    #login-view, #admin-view { display: none; }
+    #login-view.active, #admin-view.active { display: block; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Family Calculator — Admin</h1>
+  <span id="admin-label"></span>
+</header>
+
+<main>
+  <!-- Login -->
+  <div id="login-view">
+    <div class="card">
+      <h2>Admin Login</h2>
+      <label>Password</label>
+      <input type="password" id="admin-password" placeholder="Admin password" autocomplete="current-password">
+      <div class="btn-row">
+        <button class="btn-primary" onclick="adminLogin()">Sign In</button>
+      </div>
+      <div id="login-msg"></div>
+    </div>
+  </div>
+
+  <!-- Admin panel -->
+  <div id="admin-view">
+    <!-- User list -->
+    <div class="card">
+      <h2>Users</h2>
+      <ul class="user-list" id="user-list">
+        <li><span class="empty">Loading...</span></li>
+      </ul>
+    </div>
+
+    <!-- Add user -->
+    <div class="card">
+      <h2>Add User</h2>
+      <label>Username</label>
+      <input type="text" id="new-username" placeholder="alphanumeric only" autocomplete="off" spellcheck="false">
+      <label>Password</label>
+      <input type="password" id="new-password" placeholder="min 8 characters" autocomplete="new-password">
+      <div class="btn-row">
+        <button class="btn-primary" onclick="addUser()">Add User</button>
+      </div>
+      <div id="add-msg"></div>
+    </div>
+
+    <!-- Logout -->
+    <div style="text-align:right">
+      <button class="btn-secondary" onclick="adminLogout()">Sign Out</button>
+    </div>
+  </div>
+</main>
+
+<script>
+  async function init() {
+    const res = await fetch('/api/admin/users', { credentials: 'include' });
+    if (res.ok) {
+      showAdminView();
+      loadUsers();
+    } else {
+      showLoginView();
+    }
+  }
+
+  function showLoginView() {
+    document.getElementById('login-view').classList.add('active');
+    document.getElementById('admin-view').classList.remove('active');
+    document.getElementById('admin-label').textContent = '';
+  }
+
+  function showAdminView() {
+    document.getElementById('login-view').classList.remove('active');
+    document.getElementById('admin-view').classList.add('active');
+    document.getElementById('admin-label').textContent = 'admin';
+  }
+
+  async function adminLogin() {
+    const password = document.getElementById('admin-password').value;
+    const msg = document.getElementById('login-msg');
+    msg.className = 'msg'; msg.textContent = '';
+
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+      credentials: 'include',
+    });
+
+    if (res.ok) {
+      document.getElementById('admin-password').value = '';
+      showAdminView();
+      loadUsers();
+    } else {
+      const data = await res.json();
+      msg.className = 'msg error';
+      msg.textContent = data.detail || 'Login failed';
+    }
+  }
+
+  async function adminLogout() {
+    await fetch('/api/admin/logout', { method: 'POST', credentials: 'include' });
+    showLoginView();
+  }
+
+  async function loadUsers() {
+    const res = await fetch('/api/admin/users', { credentials: 'include' });
+    const list = document.getElementById('user-list');
+    if (!res.ok) { showLoginView(); return; }
+    const data = await res.json();
+    if (data.users.length === 0) {
+      list.innerHTML = '<li><span class="empty">No users yet.</span></li>';
+      return;
+    }
+    list.innerHTML = data.users.map(u => `
+      <li>
+        <span>${u}</span>
+        <button class="btn-danger" onclick="deleteUser('${u}')">Delete</button>
+      </li>
+    `).join('');
+  }
+
+  async function addUser() {
+    const username = document.getElementById('new-username').value.trim();
+    const password = document.getElementById('new-password').value;
+    const msg = document.getElementById('add-msg');
+    msg.className = 'msg'; msg.textContent = '';
+
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      credentials: 'include',
+    });
+
+    const data = await res.json();
+    if (res.ok) {
+      msg.className = 'msg success';
+      msg.textContent = `User "${username}" added.`;
+      document.getElementById('new-username').value = '';
+      document.getElementById('new-password').value = '';
+      loadUsers();
+    } else {
+      msg.className = 'msg error';
+      msg.textContent = data.detail || 'Failed to add user';
+    }
+  }
+
+  async function deleteUser(username) {
+    if (!confirm(`Delete user "${username}"? Their data file will be kept on disk.`)) return;
+    const res = await fetch(`/api/admin/users/${username}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    if (res.ok) loadUsers();
+  }
+
+  document.getElementById('admin-password').addEventListener('keydown', e => {
+    if (e.key === 'Enter') adminLogin();
+  });
+  document.getElementById('new-password').addEventListener('keydown', e => {
+    if (e.key === 'Enter') addUser();
+  });
+
+  init();
+</script>
+</body>
+</html>

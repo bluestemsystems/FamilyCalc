@@ -1,0 +1,7 @@
+data.json
+data_*.json
+users.json
+/data/
+*.log
+__pycache__/
+.DS_Store
