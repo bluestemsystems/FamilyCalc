@@ -4,10 +4,14 @@ This folder is the **server** flavor of Family Calculator: a small FastAPI backe
 that stores data on the server instead of in one browser, so your household can
 reach the same numbers from any device. It runs two ways, chosen automatically:
 
-- **Open mode** *(no `ADMIN_PASSWORD`)* — one shared `data.json`, no login. Simplest
-  for a single household on a trusted network.
-- **Multi-user mode** *(`ADMIN_PASSWORD` set)* — session login (bcrypt + httpOnly
-  cookie), a separate data file per user, and an `/admin` panel to add/remove users.
+- **Open mode** *(no `MULTIUSER`)* — one shared `data.json`, no login. Simplest for a
+  single household on a trusted network.
+- **Multi-user mode** *(`MULTIUSER=true`)* — session login (bcrypt + httpOnly cookie,
+  plus a localStorage token for iOS), a separate data file per user, **roles**
+  (`member` / `parent` / `admin`), and an `/admin` panel. **Admin is a user role —
+  there is no separate admin password.** Parents (and admins) can view members
+  read-only; a member can see a parent's Family Details if that parent opts in
+  (Settings → Family Sharing).
 
 > Prefer the **zero-install desktop app** instead? See the [main README](../README.md) —
 > the Windows/macOS builds need no server and keep your data on your own computer.
@@ -28,11 +32,11 @@ docker build -t familycalc .
 docker run -d --name familycalc --restart unless-stopped \
   -p 8765:8765 -v familycalc-data:/app/data familycalc
 
-# Multi-user mode (per-user data + /admin):
+# Multi-user mode (per-user data + roles + /admin), seeding the first admin:
 docker run -d --name familycalc --restart unless-stopped \
   -p 8765:8765 -v familycalc-data:/app/data \
-  -e ADMIN_PASSWORD=your_admin_password \
-  -e COOKIE_SECURE=true \
+  -e MULTIUSER=true -e COOKIE_SECURE=true \
+  -e INITIAL_ADMIN_USER=you -e INITIAL_ADMIN_PASSWORD=your_password_min8 \
   familycalc
 ```
 
@@ -40,16 +44,21 @@ Or use the provided `docker-compose.yml` (edit the env vars first): `docker comp
 
 ### First users (multi-user mode)
 
-1. Open `http://your-server:8765/admin`, sign in with `ADMIN_PASSWORD`, and add a user.
-2. Go to `http://your-server:8765/`, log in as that user, and you're in.
+1. On first boot the `INITIAL_ADMIN_*` env seeds one **admin** account (only while the
+   user store is empty).
+2. Go to `http://your-server:8765/`, log in as that admin.
+3. Open `http://your-server:8765/admin` (or **Settings → Manage users** in the app) to
+   add family members and set each one's role (`member` / `parent` / `admin`).
 
 ## Configuration
 
-| Env var          | Default     | Purpose |
-|------------------|-------------|---------|
-| `ADMIN_PASSWORD` | *(unset)*   | Unset ⇒ open mode. Set ⇒ multi-user mode + enables `/admin`. |
-| `COOKIE_SECURE`  | `false`     | `true` when the browser reaches the app over HTTPS **directly**. Leave `false` behind a TLS-terminating proxy. |
-| `DATA_DIR`       | `/app/data` | Where data files live (mount a volume here). |
+| Env var                  | Default     | Purpose |
+|--------------------------|-------------|---------|
+| `MULTIUSER`              | *(unset)*   | Unset ⇒ open mode. `true` ⇒ multi-user (login + roles + `/admin`). |
+| `INITIAL_ADMIN_USER`     | *(unset)*   | Seeds this admin on a fresh, empty user store. Inert once any user exists. |
+| `INITIAL_ADMIN_PASSWORD` | *(unset)*   | Password for the seeded admin (min 8 chars). |
+| `COOKIE_SECURE`          | `false`     | `true` when the browser reaches the app over HTTPS **directly**. Leave `false` behind a TLS-terminating proxy. |
+| `DATA_DIR`               | `/app/data` | Where data files live (mount a volume here). |
 
 ## Data storage
 

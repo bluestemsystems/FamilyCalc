@@ -2,37 +2,39 @@
 """
 Family Calculator backend — self-hosted sync server (FastAPI).
 
-Two modes, selected automatically by whether ADMIN_PASSWORD is set:
+Two modes, selected by the MULTIUSER env var:
 
-  OPEN MODE   (no ADMIN_PASSWORD)  — single shared data.json, no login.
-                                     This is the zero-setup desktop build and the
-                                     original single-family self-hosted behavior.
-  MULTI-USER  (ADMIN_PASSWORD set) — session auth (bcrypt + httpOnly cookie),
-                                     per-user data files, and a /admin panel to
-                                     add/remove users.
+  OPEN MODE   (MULTIUSER unset)   — single shared data.json, no login. This is the
+                                    zero-setup desktop build / single-family behavior.
+  MULTI-USER  (MULTIUSER=true)    — session auth (bcrypt + httpOnly cookie, plus a
+                                    localStorage Bearer token for iOS), per-user data
+                                    files, roles (member/parent/admin), and a /admin
+                                    panel. Admin is a USER ROLE — there is no separate
+                                    admin password. Cross-account viewing: parents (and
+                                    admins) can read members read-only; a member can see
+                                    a parent's Family Details if that parent opts in.
+
+Roles: member < parent < admin. Parent adds read-only viewing of members; admin adds
+user management (/admin). Bootstrap a fresh store with INITIAL_ADMIN_USER/PASSWORD.
 
 Endpoints:
   GET  /              -> the app (index.html)
-  GET  /admin         -> the admin panel (multi-user mode only)
-  GET  /api/me        -> {auth:false} in open mode; {auth:true,username} or 401 in multi-user
-  POST /api/login     -> authenticate a user, set session cookie   (multi-user)
-  POST /api/logout    -> clear the session cookie                  (multi-user)
-  GET  /api/data      -> this user's saved data (or the shared data in open mode), or null
-  POST /api/data      -> persist this user's data (atomic write)
-  POST /api/admin/login          -> authenticate admin             (multi-user)
-  POST /api/admin/logout         -> clear admin session            (multi-user)
-  GET  /api/admin/users          -> list users                     (multi-user)
-  POST /api/admin/users          -> add a user                     (multi-user)
-  DELETE /api/admin/users/{name} -> remove a user (keeps data file) (multi-user)
-  GET  /<asset>       -> whitelisted static files next to this script (logos, icon)
+  GET  /admin         -> the admin panel (multi-user)
+  GET  /api/me        -> {auth:false} in open mode; {auth:true,username,role} or 401
+  POST /api/login | /api/logout   -> session (multi-user)
+  GET/POST /api/data              -> this user's data (shared file in open mode)
+  GET  /api/members               -> parent/admin: list accounts
+  GET  /api/member-data/{name}    -> parent/admin: a member's Family Details (read-only)
+  GET  /api/main-family           -> any member: a sharing parent's Family Details
+  GET/POST /api/admin/users ...   -> admin-role users only (list/add/set-role/delete)
+  GET  /<asset>                   -> whitelisted static files next to this script
 
-Data lives in DATA_DIR (default /app/data; mount a volume there). In open mode the
-single file is data.json; in multi-user mode each user has data_{username}.json and
-the credential list is users.json.
+Data lives in DATA_DIR (default /app/data; mount a volume). Open mode uses data.json;
+multi-user uses data_{username}.json + users.json ({username: {hash, role}}).
 
 Setup (multi-user):  pip install fastapi "uvicorn[standard]" bcrypt
-                     ADMIN_PASSWORD=... uvicorn server:app --host 0.0.0.0 --port 8765
-Run (open mode):     uvicorn server:app --host 0.0.0.0 --port 8765
+                     MULTIUSER=true INITIAL_ADMIN_USER=you INITIAL_ADMIN_PASSWORD=... \
+                       uvicorn server:app --host 0.0.0.0 --port 8765
 
 Original app + UI/financial logic by Bluestem Systems. The session-auth / multi-user
 backend is adapted, with thanks, from Nate's self-hosted fork (nn04).
@@ -62,20 +64,27 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 USERS_FILE  = DATA_DIR / "users.json"
 SHARED_FILE = DATA_DIR / "data.json"       # open mode: one shared family projection
 
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-AUTH_ENABLED   = bool(ADMIN_PASSWORD)
+def _truthy(v: str) -> bool:
+    return v.lower() in ("1", "true", "yes")
+
+# Multi-user mode (per-user login + admin-managed accounts). Enabled explicitly
+# with MULTIUSER=true. (A legacy ADMIN_PASSWORD also implies it, for old configs.)
+AUTH_ENABLED = _truthy(os.environ.get("MULTIUSER", "")) or bool(os.environ.get("ADMIN_PASSWORD", ""))
 # Send the Secure cookie flag when the browser reaches us over HTTPS directly
 # (e.g. Tailscale serve). Behind a proxy that terminates TLS, leave it unset.
-COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+COOKIE_SECURE = _truthy(os.environ.get("COOKIE_SECURE", "false"))
+# Bootstrap: on a fresh (empty) user store, seed one admin account so a new
+# deployment isn't locked out. Inert once any user exists.
+INITIAL_ADMIN_USER = os.environ.get("INITIAL_ADMIN_USER", "").strip().lower()
+INITIAL_ADMIN_PASSWORD = os.environ.get("INITIAL_ADMIN_PASSWORD", "")
 
 app = FastAPI(title="Family Calculator")
 
 NO_CACHE = {"Cache-Control": "no-store"}
 
-# In-memory session stores. Sessions do not survive a restart — users simply log
+# In-memory session store. Sessions do not survive a restart — users simply log
 # in again after a redeploy (fine for a household; persist here later if wanted).
 user_sessions: dict[str, str] = {}   # token -> username
-admin_sessions: dict[str, bool] = {}  # token -> True
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -146,17 +155,40 @@ def require_user(session_token: str | None) -> str:
     return user_sessions[session_token]
 
 
-def require_admin(admin_token: str | None):
-    if not admin_token or admin_token not in admin_sessions:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+def require_admin(session_token: str | None) -> str:
+    """Admin actions require a logged-in user whose role is 'admin'."""
+    username = require_user(session_token)
+    if user_role(username) != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return username
 
 
 def require_parent(session_token: str | None) -> str:
-    """Resolve the caller and require the parent role (for cross-account viewing)."""
+    """Cross-account viewing: parent or admin (admin implies parent)."""
     username = require_user(session_token)
-    if user_role(username) != "parent":
+    if user_role(username) not in ("parent", "admin"):
         raise HTTPException(status_code=403, detail="Parent access required")
     return username
+
+
+def seed_initial_admin():
+    """On a fresh, empty user store, create one admin from INITIAL_ADMIN_* env so a
+    new multi-user deployment isn't locked out. No-op once any user exists."""
+    if not AUTH_ENABLED or bcrypt is None:
+        return
+    if not INITIAL_ADMIN_USER or len(INITIAL_ADMIN_PASSWORD) < 8:
+        return
+    users = load_users()
+    if users:
+        return
+    users[INITIAL_ADMIN_USER] = {
+        "hash": bcrypt.hashpw(INITIAL_ADMIN_PASSWORD.encode(), bcrypt.gensalt()).decode(),
+        "role": "admin",
+    }
+    save_users(users)
+
+
+seed_initial_admin()
 
 
 def family_view(username: str) -> dict:
@@ -297,48 +329,16 @@ def serve_admin():
     return FileResponse(ADMIN_FILE, headers=NO_CACHE)
 
 
-@app.post("/api/admin/login")
-async def admin_login(request: Request):
-    if not AUTH_ENABLED:
-        raise HTTPException(status_code=503, detail="Auth is disabled")
-    try:
-        body = await request.json()
-        password = body.get("password", "")
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid request")
-
-    if not secrets.compare_digest(password, ADMIN_PASSWORD):
-        raise HTTPException(status_code=401, detail="Invalid password")
-
-    token = secrets.token_hex(32)
-    admin_sessions[token] = True
-    resp = JSONResponse({"ok": True})
-    resp.set_cookie(
-        key="admin_token", value=token,
-        httponly=True, samesite="lax", secure=COOKIE_SECURE,
-        max_age=60 * 60 * 4,  # 4 hours
-    )
-    return resp
-
-
-@app.post("/api/admin/logout")
-def admin_logout(admin_token: str | None = Cookie(default=None)):
-    admin_sessions.pop(admin_token, None)
-    resp = JSONResponse({"ok": True})
-    resp.delete_cookie("admin_token")
-    return resp
-
-
 @app.get("/api/admin/users")
-def list_users(admin_token: str | None = Cookie(default=None)):
-    require_admin(admin_token)
+def list_users(session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    require_admin(session_token or bearer_token(authorization))
     users = load_users()
-    return JSONResponse({"users": [{"username": u, "role": user_role(u, users)} for u in users]})
+    return JSONResponse({"users": [{"username": u, "role": user_role(u, users)} for u in users]}, headers=NO_CACHE)
 
 
 @app.post("/api/admin/users")
-async def add_user(request: Request, admin_token: str | None = Cookie(default=None)):
-    require_admin(admin_token)
+async def add_user(request: Request, session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    require_admin(session_token or bearer_token(authorization))
     if bcrypt is None:
         raise HTTPException(status_code=500, detail="bcrypt not installed")
     try:
@@ -355,7 +355,7 @@ async def add_user(request: Request, admin_token: str | None = Cookie(default=No
         raise HTTPException(status_code=400, detail="Username must be alphanumeric, max 32 chars")
     if len(password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
-    if role not in ("member", "parent"):
+    if role not in ("member", "parent", "admin"):
         raise HTTPException(status_code=400, detail="Invalid role")
 
     users = load_users()
@@ -368,27 +368,33 @@ async def add_user(request: Request, admin_token: str | None = Cookie(default=No
 
 
 @app.post("/api/admin/users/{username}/role")
-async def set_user_role(username: str, request: Request, admin_token: str | None = Cookie(default=None)):
-    require_admin(admin_token)
+async def set_user_role(username: str, request: Request, session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    admin_user = require_admin(session_token or bearer_token(authorization))
     try:
         body = await request.json()
         role = body.get("role", "")
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid request")
-    if role not in ("member", "parent"):
+    if role not in ("member", "parent", "admin"):
         raise HTTPException(status_code=400, detail="Invalid role")
     users = load_users()
     rec = user_record(username, users)
     if rec is None:
         raise HTTPException(status_code=404, detail="User not found")
+    # Don't let the last admin demote themselves and lock everyone out.
+    if username == admin_user and role != "admin":
+        if not any(u != username and user_role(u, users) == "admin" for u in users):
+            raise HTTPException(status_code=400, detail="You are the only admin — promote someone else first")
     users[username] = {"hash": rec["hash"], "role": role}
     save_users(users)
     return JSONResponse({"ok": True, "username": username, "role": role})
 
 
 @app.delete("/api/admin/users/{username}")
-def delete_user(username: str, admin_token: str | None = Cookie(default=None)):
-    require_admin(admin_token)
+def delete_user(username: str, session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    admin_user = require_admin(session_token or bearer_token(authorization))
+    if username == admin_user:
+        raise HTTPException(status_code=400, detail="You can't delete your own account")
     users = load_users()
     if username not in users:
         raise HTTPException(status_code=404, detail="User not found")

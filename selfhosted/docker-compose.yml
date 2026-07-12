@@ -9,9 +9,13 @@ services:
       - familycalc-data:/app/data
     restart: unless-stopped
     environment:
-      # Leave BOTH unset for OPEN MODE: a single shared data.json, no login.
-      # Set ADMIN_PASSWORD to switch on MULTI-USER MODE (per-user data + /admin).
-      ADMIN_PASSWORD: "change-me"
+      # Leave MULTIUSER unset for OPEN MODE: a single shared data.json, no login.
+      # Set MULTIUSER=true for MULTI-USER MODE: per-user login + roles + /admin.
+      MULTIUSER: "true"
+      # Admin is a USER ROLE (no admin password). Seed the first admin on a fresh
+      # (empty) user store; both are inert once any user exists.
+      INITIAL_ADMIN_USER: "admin"
+      INITIAL_ADMIN_PASSWORD: "change-me-min-8-chars"
       # Set to "true" when the browser reaches the app over HTTPS directly.
       # Leave "false" behind a TLS-terminating reverse proxy (Nginx Proxy Manager,
       # Caddy, Cloudflare, etc.).

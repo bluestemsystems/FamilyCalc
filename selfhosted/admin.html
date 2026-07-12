@@ -152,14 +152,16 @@
 </header>
 
 <main>
-  <!-- Login -->
+  <!-- Not signed in as an admin -->
   <div id="login-view">
     <div class="card">
-      <h2>Admin Login</h2>
-      <label>Password</label>
-      <input type="password" id="admin-password" placeholder="Admin password" autocomplete="current-password">
+      <h2>Admin Access</h2>
+      <p style="font-size:14px;color:var(--ink-light);line-height:1.7;">
+        User management is available to <strong style="color:var(--ink);">admin</strong> accounts.
+        Sign in to the app with an admin account, then reload this page.
+      </p>
       <div class="btn-row">
-        <button class="btn-primary" onclick="adminLogin()">Sign In</button>
+        <a class="btn-primary" href="/" style="text-decoration:none;">Go to the app →</a>
       </div>
       <div id="login-msg"></div>
     </div>
@@ -182,32 +184,40 @@
       <input type="text" id="new-username" placeholder="alphanumeric only" autocomplete="off" spellcheck="false">
       <label>Password</label>
       <input type="password" id="new-password" placeholder="min 8 characters" autocomplete="new-password">
-      <div style="margin-top:14px;display:flex;align-items:center;gap:8px;">
-        <input type="checkbox" id="new-parent" style="width:auto;">
-        <span style="font-size:13px;color:var(--ink);">Parent — can view every member's finances</span>
-      </div>
+      <label>Role</label>
+      <select id="new-role" style="width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius);font-size:14px;font-family:var(--mono);background:var(--bg);color:var(--ink);">
+        <option value="member">Member — their own finances only</option>
+        <option value="parent">Parent — can view every member</option>
+        <option value="admin">Admin — can also manage users</option>
+      </select>
       <div class="btn-row">
         <button class="btn-primary" onclick="addUser()">Add User</button>
       </div>
       <div id="add-msg"></div>
     </div>
 
-    <!-- Logout -->
     <div style="text-align:right">
-      <button class="btn-secondary" onclick="adminLogout()">Sign Out</button>
+      <a class="btn-secondary" href="/" style="text-decoration:none;">← Back to the app</a>
     </div>
   </div>
 </main>
 
 <script>
+  // Admin auth is the app session: the httpOnly cookie rides along same-origin,
+  // and we also send the localStorage Bearer token so it works where cookies
+  // don't (iOS standalone).
+  const ROLES = ['member', 'parent', 'admin'];
+  function authHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    try { const t = localStorage.getItem('family-calc-token'); if (t) h['Authorization'] = 'Bearer ' + t; } catch {}
+    return h;
+  }
+  const api = (url, opts) => fetch(url, Object.assign({ credentials: 'include' }, opts, { headers: authHeaders(opts && opts.headers) }));
+
   async function init() {
-    const res = await fetch('/api/admin/users', { credentials: 'include' });
-    if (res.ok) {
-      showAdminView();
-      loadUsers();
-    } else {
-      showLoginView();
-    }
+    const res = await api('/api/admin/users');
+    if (res.ok) { showAdminView(); renderUsers(await res.json()); }
+    else showLoginView();
   }
 
   function showLoginView() {
@@ -215,55 +225,31 @@
     document.getElementById('admin-view').classList.remove('active');
     document.getElementById('admin-label').textContent = '';
   }
-
   function showAdminView() {
     document.getElementById('login-view').classList.remove('active');
     document.getElementById('admin-view').classList.add('active');
     document.getElementById('admin-label').textContent = 'admin';
   }
 
-  async function adminLogin() {
-    const password = document.getElementById('admin-password').value;
-    const msg = document.getElementById('login-msg');
-    msg.className = 'msg'; msg.textContent = '';
-
-    const res = await fetch('/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
-      credentials: 'include',
-    });
-
-    if (res.ok) {
-      document.getElementById('admin-password').value = '';
-      showAdminView();
-      loadUsers();
-    } else {
-      const data = await res.json();
-      msg.className = 'msg error';
-      msg.textContent = data.detail || 'Login failed';
-    }
-  }
-
-  async function adminLogout() {
-    await fetch('/api/admin/logout', { method: 'POST', credentials: 'include' });
-    showLoginView();
-  }
-
   async function loadUsers() {
-    const res = await fetch('/api/admin/users', { credentials: 'include' });
-    const list = document.getElementById('user-list');
+    const res = await api('/api/admin/users');
     if (!res.ok) { showLoginView(); return; }
-    const data = await res.json();
+    renderUsers(await res.json());
+  }
+
+  function renderUsers(data) {
+    const list = document.getElementById('user-list');
     if (data.users.length === 0) {
       list.innerHTML = '<li><span class="empty">No users yet.</span></li>';
       return;
     }
     list.innerHTML = data.users.map(u => `
       <li>
-        <span>${u.username}${u.role === 'parent' ? ' <span style="color:var(--accent);font-size:11px;font-family:var(--font);">· parent</span>' : ''}</span>
+        <span>${u.username}</span>
         <span style="display:flex;gap:8px;align-items:center;">
-          <button class="btn-secondary" style="padding:5px 10px;font-size:12px;" onclick="setRole('${u.username}','${u.role === 'parent' ? 'member' : 'parent'}')">${u.role === 'parent' ? 'Make member' : 'Make parent'}</button>
+          <select onchange="setRole('${u.username}', this.value)" style="padding:4px 8px;font-size:12px;font-family:var(--mono);border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--ink);">
+            ${ROLES.map(r => `<option value="${r}"${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}
+          </select>
           <button class="btn-danger" onclick="deleteUser('${u.username}')">Delete</button>
         </span>
       </li>
@@ -271,36 +257,30 @@
   }
 
   async function setRole(username, role) {
-    const res = await fetch(`/api/admin/users/${username}/role`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role }),
-      credentials: 'include',
+    const res = await api(`/api/admin/users/${username}/role`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }),
     });
-    if (res.ok) loadUsers();
+    if (!res.ok) { const d = await res.json().catch(()=>({})); alert(d.detail || 'Could not change role'); }
+    loadUsers();
   }
 
   async function addUser() {
     const username = document.getElementById('new-username').value.trim();
     const password = document.getElementById('new-password').value;
-    const role = document.getElementById('new-parent').checked ? 'parent' : 'member';
+    const role = document.getElementById('new-role').value;
     const msg = document.getElementById('add-msg');
     msg.className = 'msg'; msg.textContent = '';
 
-    const res = await fetch('/api/admin/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, role }),
-      credentials: 'include',
+    const res = await api('/api/admin/users', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, role }),
     });
-
     const data = await res.json();
     if (res.ok) {
       msg.className = 'msg success';
-      msg.textContent = `User "${username}" added${role === 'parent' ? ' (parent)' : ''}.`;
+      msg.textContent = `User "${username}" added (${role}).`;
       document.getElementById('new-username').value = '';
       document.getElementById('new-password').value = '';
-      document.getElementById('new-parent').checked = false;
+      document.getElementById('new-role').value = 'member';
       loadUsers();
     } else {
       msg.className = 'msg error';
@@ -310,19 +290,12 @@
 
   async function deleteUser(username) {
     if (!confirm(`Delete user "${username}"? Their data file will be kept on disk.`)) return;
-    const res = await fetch(`/api/admin/users/${username}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    });
-    if (res.ok) loadUsers();
+    const res = await api(`/api/admin/users/${username}`, { method: 'DELETE' });
+    if (!res.ok) { const d = await res.json().catch(()=>({})); alert(d.detail || 'Could not delete'); }
+    loadUsers();
   }
 
-  document.getElementById('admin-password').addEventListener('keydown', e => {
-    if (e.key === 'Enter') adminLogin();
-  });
-  document.getElementById('new-password').addEventListener('keydown', e => {
-    if (e.key === 'Enter') addUser();
-  });
+  document.getElementById('new-password').addEventListener('keydown', e => { if (e.key === 'Enter') addUser(); });
 
   init();
 </script>

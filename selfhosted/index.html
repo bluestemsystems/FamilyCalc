@@ -947,7 +947,7 @@ function ChoreBreakTab({ data, onChange }) {
 
 // ── PERSISTENCE MODE ─────────────────────────────────────────────────────────
 // Served by server.py (http/https): sync to the JSON data API so every device
-// shares one copy (and, with ADMIN_PASSWORD set, per-user copies). Opened as a
+// shares one copy (and, in multi-user mode, per-user copies). Opened as a
 // file:// page: persist to localStorage only.
 const SERVER_MODE = location.protocol === 'http:' || location.protocol === 'https:';
 
@@ -1091,7 +1091,7 @@ function SettingsTab({ settings, onChange, role }) {
         </div>
       </div>
 
-      {role === 'parent' && (
+      {(role === 'parent' || role === 'admin') && (
         <>
           <div className="section-header" style={{marginTop:'22px'}}><span className="section-title">Family Sharing</span></div>
           <div className="card" style={{maxWidth:'560px'}}>
@@ -1104,6 +1104,12 @@ function SettingsTab({ settings, onChange, role }) {
             </div>
           </div>
         </>
+      )}
+
+      {role === 'admin' && (
+        <div style={{marginTop:'22px',maxWidth:'560px'}}>
+          <a className="btn btn-ghost" href="/admin" style={{textDecoration:'none',display:'inline-block'}}>Manage users &amp; accounts →</a>
+        </div>
       )}
 
       <div style={{fontSize:'11.5px',color:'var(--ink-light)',marginTop:'12px',maxWidth:'560px'}}>
@@ -1127,7 +1133,7 @@ function FamilyPane({ data, onChange, settings, role, user }) {
     (async () => {
       const list = [];
       try {
-        if (role === 'parent') {
+        if (role === 'parent' || role === 'admin') {
           const res = await fetch('/api/members', { headers: { ...authHeaders() }, credentials: 'include' });
           if (res.ok) {
             (await res.json()).members
