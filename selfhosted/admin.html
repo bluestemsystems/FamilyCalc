@@ -182,6 +182,10 @@
       <input type="text" id="new-username" placeholder="alphanumeric only" autocomplete="off" spellcheck="false">
       <label>Password</label>
       <input type="password" id="new-password" placeholder="min 8 characters" autocomplete="new-password">
+      <div style="margin-top:14px;display:flex;align-items:center;gap:8px;">
+        <input type="checkbox" id="new-parent" style="width:auto;">
+        <span style="font-size:13px;color:var(--ink);">Parent — can view every member's finances</span>
+      </div>
       <div class="btn-row">
         <button class="btn-primary" onclick="addUser()">Add User</button>
       </div>
@@ -257,31 +261,46 @@
     }
     list.innerHTML = data.users.map(u => `
       <li>
-        <span>${u}</span>
-        <button class="btn-danger" onclick="deleteUser('${u}')">Delete</button>
+        <span>${u.username}${u.role === 'parent' ? ' <span style="color:var(--accent);font-size:11px;font-family:var(--font);">· parent</span>' : ''}</span>
+        <span style="display:flex;gap:8px;align-items:center;">
+          <button class="btn-secondary" style="padding:5px 10px;font-size:12px;" onclick="setRole('${u.username}','${u.role === 'parent' ? 'member' : 'parent'}')">${u.role === 'parent' ? 'Make member' : 'Make parent'}</button>
+          <button class="btn-danger" onclick="deleteUser('${u.username}')">Delete</button>
+        </span>
       </li>
     `).join('');
+  }
+
+  async function setRole(username, role) {
+    const res = await fetch(`/api/admin/users/${username}/role`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+      credentials: 'include',
+    });
+    if (res.ok) loadUsers();
   }
 
   async function addUser() {
     const username = document.getElementById('new-username').value.trim();
     const password = document.getElementById('new-password').value;
+    const role = document.getElementById('new-parent').checked ? 'parent' : 'member';
     const msg = document.getElementById('add-msg');
     msg.className = 'msg'; msg.textContent = '';
 
     const res = await fetch('/api/admin/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, role }),
       credentials: 'include',
     });
 
     const data = await res.json();
     if (res.ok) {
       msg.className = 'msg success';
-      msg.textContent = `User "${username}" added.`;
+      msg.textContent = `User "${username}" added${role === 'parent' ? ' (parent)' : ''}.`;
       document.getElementById('new-username').value = '';
       document.getElementById('new-password').value = '';
+      document.getElementById('new-parent').checked = false;
       loadUsers();
     } else {
       msg.className = 'msg error';

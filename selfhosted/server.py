@@ -109,6 +109,28 @@ def user_data_file(username: str) -> Path:
     return DATA_DIR / f"data_{username}.json"
 
 
+# users.json entries are either the legacy bare bcrypt-hash string or the newer
+# {"hash": ..., "role": "member"|"parent"} object. These read both formats.
+def user_record(username: str, users: dict | None = None) -> dict | None:
+    users = users if users is not None else load_users()
+    rec = users.get(username)
+    if rec is None:
+        return None
+    if isinstance(rec, str):
+        return {"hash": rec, "role": "member"}
+    return {"hash": rec.get("hash", ""), "role": rec.get("role", "member")}
+
+
+def user_hash(username: str, users: dict | None = None) -> str | None:
+    rec = user_record(username, users)
+    return rec["hash"] if rec else None
+
+
+def user_role(username: str, users: dict | None = None) -> str | None:
+    rec = user_record(username, users)
+    return rec["role"] if rec else None
+
+
 def bearer_token(authorization: str | None) -> str | None:
     """Pull the token out of an `Authorization: Bearer <token>` header. Used so
     iOS home-screen (standalone) web apps can authenticate via a localStorage
@@ -127,6 +149,21 @@ def require_user(session_token: str | None) -> str:
 def require_admin(admin_token: str | None):
     if not admin_token or admin_token not in admin_sessions:
         raise HTTPException(status_code=401, detail="Not authenticated")
+
+
+def require_parent(session_token: str | None) -> str:
+    """Resolve the caller and require the parent role (for cross-account viewing)."""
+    username = require_user(session_token)
+    if user_role(username) != "parent":
+        raise HTTPException(status_code=403, detail="Parent access required")
+    return username
+
+
+def family_view(username: str) -> dict:
+    """A read-only slice of a user's data for cross-account viewing — only the
+    Family Details + settings, never their chores/notes."""
+    data = read_json(user_data_file(username)) or {}
+    return {"username": username, "family": data.get("family"), "settings": data.get("settings")}
 
 
 def data_file_for(session_token: str | None) -> Path:
@@ -152,7 +189,8 @@ def me(session_token: str | None = Cookie(default=None), authorization: str | No
     tok = session_token or bearer_token(authorization)
     if not tok or tok not in user_sessions:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return JSONResponse({"auth": True, "username": user_sessions[tok]}, headers=NO_CACHE)
+    username = user_sessions[tok]
+    return JSONResponse({"auth": True, "username": username, "role": user_role(username)}, headers=NO_CACHE)
 
 
 @app.post("/api/login")
@@ -168,7 +206,7 @@ async def login(request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid request")
 
-    hashed = load_users().get(username)
+    hashed = user_hash(username)
     if not hashed or not bcrypt.checkpw(password.encode(), hashed.encode()):
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
@@ -217,6 +255,39 @@ async def post_data(request: Request, session_token: str | None = Cookie(default
     return JSONResponse({"ok": True})
 
 
+# ── Cross-account viewing (multi-user mode) ───────────────────────────────────
+
+@app.get("/api/members")
+def list_members(session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    """Parents only: the accounts a parent may view (everyone)."""
+    require_parent(session_token or bearer_token(authorization))
+    users = load_users()
+    return JSONResponse({"members": [{"username": u, "role": user_role(u, users)} for u in users]}, headers=NO_CACHE)
+
+
+@app.get("/api/member-data/{username}")
+def member_data(username: str, session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    """Parents only: a read-only Family Details view of any member."""
+    require_parent(session_token or bearer_token(authorization))
+    if user_record(username) is None:
+        raise HTTPException(status_code=404, detail="No such user")
+    return JSONResponse(family_view(username), headers=NO_CACHE)
+
+
+@app.get("/api/main-family")
+def main_family(session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    """Any signed-in member: the Family Details of a parent who has opted to share
+    with children (settings.childrenCanViewFamily). Returns the first sharer, or 404."""
+    require_user(session_token or bearer_token(authorization))
+    users = load_users()
+    for u in users:
+        if user_role(u, users) == "parent":
+            data = read_json(user_data_file(u)) or {}
+            if (data.get("settings") or {}).get("childrenCanViewFamily"):
+                return JSONResponse(family_view(u), headers=NO_CACHE)
+    raise HTTPException(status_code=404, detail="No shared family")
+
+
 # ── Admin routes (multi-user mode only) ───────────────────────────────────────
 
 @app.get("/admin")
@@ -261,7 +332,8 @@ def admin_logout(admin_token: str | None = Cookie(default=None)):
 @app.get("/api/admin/users")
 def list_users(admin_token: str | None = Cookie(default=None)):
     require_admin(admin_token)
-    return JSONResponse({"users": list(load_users().keys())})
+    users = load_users()
+    return JSONResponse({"users": [{"username": u, "role": user_role(u, users)} for u in users]})
 
 
 @app.post("/api/admin/users")
@@ -273,6 +345,7 @@ async def add_user(request: Request, admin_token: str | None = Cookie(default=No
         body = await request.json()
         username = body.get("username", "").strip().lower()
         password = body.get("password", "")
+        role = body.get("role", "member")
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid request")
 
@@ -282,14 +355,35 @@ async def add_user(request: Request, admin_token: str | None = Cookie(default=No
         raise HTTPException(status_code=400, detail="Username must be alphanumeric, max 32 chars")
     if len(password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if role not in ("member", "parent"):
+        raise HTTPException(status_code=400, detail="Invalid role")
 
     users = load_users()
     if username in users:
         raise HTTPException(status_code=409, detail="User already exists")
 
-    users[username] = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+    users[username] = {"hash": bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(), "role": role}
     save_users(users)
-    return JSONResponse({"ok": True, "username": username})
+    return JSONResponse({"ok": True, "username": username, "role": role})
+
+
+@app.post("/api/admin/users/{username}/role")
+async def set_user_role(username: str, request: Request, admin_token: str | None = Cookie(default=None)):
+    require_admin(admin_token)
+    try:
+        body = await request.json()
+        role = body.get("role", "")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid request")
+    if role not in ("member", "parent"):
+        raise HTTPException(status_code=400, detail="Invalid role")
+    users = load_users()
+    rec = user_record(username, users)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    users[username] = {"hash": rec["hash"], "role": role}
+    save_users(users)
+    return JSONResponse({"ok": True, "username": username, "role": role})
 
 
 @app.delete("/api/admin/users/{username}")

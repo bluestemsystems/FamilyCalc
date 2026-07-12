@@ -507,7 +507,7 @@ function DebtModal({ debt, onSave, onClose }) {
 
 // ── FAMILY DETAILS TAB ────────────────────────────────────────────────────────
 
-function FamilyDetailsTab({ data, onChange, settings }) {
+function FamilyDetailsTab({ data, onChange, settings, readOnly }) {
   const { startBalance, startDate, projMonths, bills, income, debts } = data;
   const [billModal, setBillModal] = useState(null);
   const [incModal, setIncModal]   = useState(null);
@@ -608,7 +608,8 @@ function FamilyDetailsTab({ data, onChange, settings }) {
         </div>
       </div>
 
-      {/* Settings */}
+      {/* Settings (hidden in read-only cross-account view) */}
+      {!readOnly && (
       <div className="settings-bar">
         <div>
           <label className="input-label">Starting Balance</label>
@@ -627,6 +628,7 @@ function FamilyDetailsTab({ data, onChange, settings }) {
         </div>
         <div/>
       </div>
+      )}
 
       {/* Alerts */}
       {settings.showEomAlerts && alert100 && (
@@ -712,7 +714,7 @@ function FamilyDetailsTab({ data, onChange, settings }) {
             <span className="section-title">Bills</span>
             <span className="section-count">{bills.length}</span>
           </div>
-          <button className="btn btn-primary btn-sm" onClick={()=>setBillModal({})}>+ Add Bill</button>
+          {!readOnly && <button className="btn btn-primary btn-sm" onClick={()=>setBillModal({})}>+ Add Bill</button>}
         </div>
         <div style={{border:'1px solid var(--border)',borderRadius:'6px',overflow:'auto'}}>
           <table className="data-table" style={{width:'100%',minWidth:'460px'}}>
@@ -724,8 +726,8 @@ function FamilyDetailsTab({ data, onChange, settings }) {
                   <td className={`td-right ${b.amount>0?'amt-expense':'amt-zero'}`}>{b.amount>0?fmtMoney(-b.amount):'—'}</td>
                   <td className="td-center" style={{color:'var(--ink-light)',fontSize:'12px'}}>{b.dueDay}{['st','nd','rd'][b.dueDay-1]||'th'}</td>
                   <td className="td-right" style={{whiteSpace:'nowrap'}}>
-                    <button className="icon-btn" onClick={()=>setBillModal(b)} title="Edit">✎</button>
-                    <button className="icon-btn danger" onClick={()=>delBill(b.id)} title="Delete">✕</button>
+                    {!readOnly && <button className="icon-btn" onClick={()=>setBillModal(b)} title="Edit">✎</button>}
+                    {!readOnly && <button className="icon-btn danger" onClick={()=>delBill(b.id)} title="Delete">✕</button>}
                   </td>
                 </tr>
               ))}
@@ -741,7 +743,7 @@ function FamilyDetailsTab({ data, onChange, settings }) {
             <span className="section-title">Income</span>
             <span className="section-count">{income.length}</span>
           </div>
-          <button className="btn btn-primary btn-sm" onClick={()=>setIncModal({})}>+ Add Income</button>
+          {!readOnly && <button className="btn btn-primary btn-sm" onClick={()=>setIncModal({})}>+ Add Income</button>}
         </div>
         <div style={{border:'1px solid var(--border)',borderRadius:'6px',overflow:'auto'}}>
           <table className="data-table" style={{width:'100%',minWidth:'560px'}}>
@@ -758,8 +760,8 @@ function FamilyDetailsTab({ data, onChange, settings }) {
                     {i.cadence==='monthly' && `${i.day1}${['st','nd','rd'][i.day1-1]||'th'} of month`}
                   </td>
                   <td className="td-right" style={{whiteSpace:'nowrap'}}>
-                    <button className="icon-btn" onClick={()=>setIncModal(i)} title="Edit">✎</button>
-                    <button className="icon-btn danger" onClick={()=>delInc(i.id)} title="Delete">✕</button>
+                    {!readOnly && <button className="icon-btn" onClick={()=>setIncModal(i)} title="Edit">✎</button>}
+                    {!readOnly && <button className="icon-btn danger" onClick={()=>delInc(i.id)} title="Delete">✕</button>}
                   </td>
                 </tr>
               ))}
@@ -776,7 +778,7 @@ function FamilyDetailsTab({ data, onChange, settings }) {
             <span className="section-title">{showDebts?'▾':'▸'} Debts &amp; Credit</span>
             <span className="section-count">{debts.length}</span>
           </div>
-          {showDebts && <button className="btn btn-primary btn-sm" onClick={e=>{e.stopPropagation();setDebtModal({})}}>+ Add</button>}
+          {showDebts && !readOnly && <button className="btn btn-primary btn-sm" onClick={e=>{e.stopPropagation();setDebtModal({})}}>+ Add</button>}
         </div>
         {showDebts && (
           <div style={{border:'1px solid var(--border)',borderRadius:'6px',overflow:'auto'}}>
@@ -793,8 +795,8 @@ function FamilyDetailsTab({ data, onChange, settings }) {
                     <td style={{fontSize:'11px',textTransform:'capitalize',color:'var(--ink-light)'}}>{d.type}</td>
                     <td style={{fontSize:'11px',color:'var(--ink-light)'}}>{d.paidBy}</td>
                     <td className="td-right" style={{whiteSpace:'nowrap'}}>
-                      <button className="icon-btn" onClick={()=>setDebtModal(d)}>✎</button>
-                      <button className="icon-btn danger" onClick={()=>delDebt(d.id)}>✕</button>
+                      {!readOnly && <button className="icon-btn" onClick={()=>setDebtModal(d)}>✎</button>}
+                      {!readOnly && <button className="icon-btn danger" onClick={()=>delDebt(d.id)}>✕</button>}
                     </td>
                   </tr>
                 ))}
@@ -1044,13 +1046,13 @@ const INIT = {
     debts:  DEFAULT_DEBTS,
   },
   chores: { rate: 5, kids: DEFAULT_KIDS },
-  settings: { showDebts: true, showChores: true, showEomAlerts: true },
+  settings: { showDebts: true, showChores: true, showEomAlerts: true, childrenCanViewFamily: false },
 };
 // @@END:INIT@@
 
 // Feature toggles (P2). Live in appData.settings so they persist with everything
 // else. All on by default; older saves without a settings object get defaults.
-const DEFAULT_SETTINGS = { showDebts: true, showChores: true, showEomAlerts: true };
+const DEFAULT_SETTINGS = { showDebts: true, showChores: true, showEomAlerts: true, childrenCanViewFamily: false };
 const normalize = d => {
   const base = d || INIT;
   return { ...base, settings: { ...DEFAULT_SETTINGS, ...(base.settings || {}) } };
@@ -1058,7 +1060,22 @@ const normalize = d => {
 
 // ── SETTINGS TAB ──────────────────────────────────────────────────────────────
 
-function SettingsTab({ settings, onChange }) {
+function ToggleRow({ label, desc, checked, onToggle }) {
+  return (
+    <div className="settings-row">
+      <div style={{paddingRight:'16px'}}>
+        <div className="settings-row-label">{label}</div>
+        <div className="settings-row-desc">{desc}</div>
+      </div>
+      <label className="switch">
+        <input type="checkbox" checked={!!checked} onChange={onToggle}/>
+        <span className="switch-track"><span className="switch-thumb"></span></span>
+      </label>
+    </div>
+  );
+}
+
+function SettingsTab({ settings, onChange, role }) {
   const rows = [
     { key:'showDebts',     label:'Debts & Credit section', desc:'Show the debts table inside Family Details.' },
     { key:'showChores',    label:'Chores tab',             desc:'Show the kids’ chore & allowance tab.' },
@@ -1067,26 +1084,107 @@ function SettingsTab({ settings, onChange }) {
   const toggle = key => onChange({ ...settings, [key]: !settings[key] });
   return (
     <div>
-      <div className="section-header"><span className="section-title">Settings</span></div>
+      <div className="section-header"><span className="section-title">Display</span></div>
       <div className="card" style={{maxWidth:'560px'}}>
         <div className="settings-list">
-          {rows.map(r => (
-            <div key={r.key} className="settings-row">
-              <div style={{paddingRight:'16px'}}>
-                <div className="settings-row-label">{r.label}</div>
-                <div className="settings-row-desc">{r.desc}</div>
-              </div>
-              <label className="switch">
-                <input type="checkbox" checked={!!settings[r.key]} onChange={()=>toggle(r.key)}/>
-                <span className="switch-track"><span className="switch-thumb"></span></span>
-              </label>
-            </div>
-          ))}
+          {rows.map(r => <ToggleRow key={r.key} label={r.label} desc={r.desc} checked={settings[r.key]} onToggle={()=>toggle(r.key)}/>)}
         </div>
       </div>
+
+      {role === 'parent' && (
+        <>
+          <div className="section-header" style={{marginTop:'22px'}}><span className="section-title">Family Sharing</span></div>
+          <div className="card" style={{maxWidth:'560px'}}>
+            <div className="settings-list">
+              <ToggleRow
+                label="Let children view the main family finances"
+                desc="When on, member accounts get a read-only view of your Family Details."
+                checked={settings.childrenCanViewFamily}
+                onToggle={()=>toggle('childrenCanViewFamily')}/>
+            </div>
+          </div>
+        </>
+      )}
+
       <div style={{fontSize:'11.5px',color:'var(--ink-light)',marginTop:'12px',maxWidth:'560px'}}>
         Turning a feature off just hides it — your data stays saved.
       </div>
+    </div>
+  );
+}
+
+// ── FAMILY PANE (member switcher + read-only cross-account viewing) ────────────
+
+function FamilyPane({ data, onChange, settings, role, user }) {
+  const [view, setView]         = useState('self');
+  const [targets, setTargets]   = useState([]);
+  const [viewData, setViewData] = useState(null);
+  const [loading, setLoading]   = useState(false);
+
+  useEffect(() => {
+    if (!SERVER_MODE || !role) { setTargets([]); return; }
+    let cancelled = false;
+    (async () => {
+      const list = [];
+      try {
+        if (role === 'parent') {
+          const res = await fetch('/api/members', { headers: { ...authHeaders() }, credentials: 'include' });
+          if (res.ok) {
+            (await res.json()).members
+              .filter(m => m.username !== user)
+              .forEach(m => list.push({ key: 'member:' + m.username, label: m.username + (m.role === 'parent' ? ' (parent)' : '') }));
+          }
+        } else {
+          const res = await fetch('/api/main-family', { headers: { ...authHeaders() }, credentials: 'include' });
+          if (res.ok) list.push({ key: 'family', label: 'Family finances' });
+        }
+      } catch {}
+      if (!cancelled) setTargets(list);
+    })();
+    return () => { cancelled = true; };
+  }, [role, user]);
+
+  useEffect(() => {
+    if (view === 'self') { setViewData(null); return; }
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      const url = view === 'family' ? '/api/main-family' : '/api/member-data/' + view.slice(7);
+      try {
+        const res = await fetch(url, { headers: { ...authHeaders() }, credentials: 'include' });
+        if (!cancelled) setViewData(res.ok ? await res.json() : null);
+      } catch { if (!cancelled) setViewData(null); }
+      if (!cancelled) setLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [view]);
+
+  const isSelf = view === 'self';
+  const label  = targets.find(t => t.key === view)?.label || '';
+
+  return (
+    <div>
+      {targets.length > 0 && (
+        <div style={{display:'flex',alignItems:'center',gap:'10px',marginBottom:'16px'}}>
+          <span className="input-label" style={{margin:0}}>Viewing</span>
+          <select className="input" style={{width:'auto',maxWidth:'260px'}} value={view} onChange={e=>setView(e.target.value)}>
+            <option value="self">My finances</option>
+            {targets.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+          </select>
+        </div>
+      )}
+      {!isSelf && (
+        <div className="alert-banner" style={{background:'var(--sage-light)',borderLeft:'4px solid var(--sage)',color:'var(--sage-dark)',cursor:'default'}}>
+          👁 Viewing {label} — read-only
+        </div>
+      )}
+      {isSelf
+        ? <FamilyDetailsTab data={data} onChange={onChange} settings={settings}/>
+        : loading
+          ? <div className="empty-state">Loading…</div>
+          : (viewData && viewData.family)
+            ? <FamilyDetailsTab data={viewData.family} onChange={()=>{}} settings={{ ...DEFAULT_SETTINGS, ...(viewData.settings || {}) }} readOnly/>
+            : <div className="empty-state">Nothing to show yet.</div>}
     </div>
   );
 }
@@ -1099,6 +1197,7 @@ function App() {
   const [sessionChecked, setSessionChecked] = useState(!SERVER_MODE);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [user, setUser] = useState(null);        // username (multi-user), else null
+  const [role, setRole] = useState(null);        // 'parent' | 'member' | null (open mode)
 
   const saveTimerRef = useRef(null);
   // Hold off saving until the first /api/data fetch resolves, so we never
@@ -1122,7 +1221,7 @@ function App() {
           setNeedsLogin(true);
         } else if (res.ok) {
           const me = await res.json();
-          if (me && me.auth) setUser(me.username);
+          if (me && me.auth) { setUser(me.username); setRole(me.role || 'member'); }
         }
       } catch {
         // couldn't reach the server -> stay offline on the local cache
@@ -1178,6 +1277,7 @@ function App() {
     setToken('');
     loadedRef.current = false;
     setUser(null);
+    setRole(null);
     setNeedsLogin(true);
     setAppData(INIT);
   };
@@ -1238,9 +1338,9 @@ function App() {
         </div>
       </header>
       <main>
-        {activeTab === 'family'   && <FamilyDetailsTab data={appData.family} onChange={updateFamily} settings={settings}/>}
+        {activeTab === 'family'   && <FamilyPane        data={appData.family} onChange={updateFamily} settings={settings} role={role} user={user}/>}
         {activeTab === 'chores'   && <ChoreBreakTab    data={appData.chores} onChange={updateChores}/>}
-        {activeTab === 'settings' && <SettingsTab      settings={settings}   onChange={updateSettings}/>}
+        {activeTab === 'settings' && <SettingsTab      settings={settings}   onChange={updateSettings} role={role}/>}
       </main>
     </>
   );
