@@ -170,6 +170,19 @@ select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xml
 .alert-danger{background:var(--rose-light);border-left:4px solid var(--rose-dark);color:var(--rose-dark);}
 .collapse-toggle{cursor:pointer;user-select:none;}
 
+/* SETTINGS */
+.settings-list{display:flex;flex-direction:column;}
+.settings-row{display:flex;align-items:center;justify-content:space-between;padding:14px 2px;border-bottom:1px solid var(--border-light);}
+.settings-row:last-child{border-bottom:none;}
+.settings-row-label{font-size:14px;color:var(--ink);}
+.settings-row-desc{font-size:11.5px;color:var(--ink-light);margin-top:2px;}
+.switch{position:relative;display:inline-block;width:42px;height:24px;flex-shrink:0;cursor:pointer;}
+.switch input{position:absolute;opacity:0;width:0;height:0;}
+.switch-track{position:absolute;inset:0;background:var(--border);border-radius:12px;transition:background .15s;}
+.switch-thumb{position:absolute;top:3px;left:3px;width:18px;height:18px;background:white;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .15s;}
+.switch input:checked + .switch-track{background:var(--sage);}
+.switch input:checked + .switch-track .switch-thumb{transform:translateX(18px);}
+
 @media(max-width:900px){
   .chore-grid{grid-template-columns:1fr;}
   .note-cards{grid-template-columns:1fr;}
@@ -494,7 +507,7 @@ function DebtModal({ debt, onSave, onClose }) {
 
 // ── FAMILY DETAILS TAB ────────────────────────────────────────────────────────
 
-function FamilyDetailsTab({ data, onChange }) {
+function FamilyDetailsTab({ data, onChange, settings }) {
   const { startBalance, startDate, projMonths, bills, income, debts } = data;
   const [billModal, setBillModal] = useState(null);
   const [incModal, setIncModal]   = useState(null);
@@ -616,12 +629,12 @@ function FamilyDetailsTab({ data, onChange }) {
       </div>
 
       {/* Alerts */}
-      {alert100 && (
+      {settings.showEomAlerts && alert100 && (
         <div className="alert-banner alert-warn" onClick={() => scrollToAlert(alert100)}>
           ⚠ Balance drops below $100 on {fmtDate(alert100.dateStr)} after {alert100.name} — click to view
         </div>
       )}
-      {alert50 && (
+      {settings.showEomAlerts && alert50 && (
         <div className="alert-banner alert-danger" onClick={() => scrollToAlert(alert50)}>
           ⚠ Balance drops below $50 on {fmtDate(alert50.dateStr)} after {alert50.name} — click to view
         </div>
@@ -676,17 +689,19 @@ function FamilyDetailsTab({ data, onChange }) {
       </div>
 
       {/* EOM Summary */}
-      <div style={{marginBottom:'24px'}}>
-        <div className="section-header"><span className="section-title">End-of-Month Summary</span></div>
-        <div className="eom-grid">
-          {eom.map(({ monthKey, balance }) => (
-            <div key={monthKey} className="eom-card">
-              <div className="eom-month">{fmtMonthShort(monthKey+'-01')}</div>
-              <div className={`eom-bal ${balClass(balance)}`}>{fmtMoney(balance)}</div>
-            </div>
-          ))}
+      {settings.showEomAlerts && (
+        <div style={{marginBottom:'24px'}}>
+          <div className="section-header"><span className="section-title">End-of-Month Summary</span></div>
+          <div className="eom-grid">
+            {eom.map(({ monthKey, balance }) => (
+              <div key={monthKey} className="eom-card">
+                <div className="eom-month">{fmtMonthShort(monthKey+'-01')}</div>
+                <div className={`eom-bal ${balClass(balance)}`}>{fmtMoney(balance)}</div>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       <hr className="divider"/>
 
@@ -753,7 +768,8 @@ function FamilyDetailsTab({ data, onChange }) {
         </div>
       </div>
 
-      {/* Debts */}
+      {/* Debts (hidden when the setting is off) */}
+      {settings.showDebts && (
       <div>
         <div className="section-header" style={{cursor:'pointer'}} onClick={()=>setShowDebts(s=>!s)}>
           <div style={{display:'flex',alignItems:'center',gap:'10px'}}>
@@ -787,6 +803,7 @@ function FamilyDetailsTab({ data, onChange }) {
           </div>
         )}
       </div>
+      )}
 
       {billModal && <BillModal bill={billModal.id?billModal:null} onSave={saveBill} onClose={()=>setBillModal(null)}/>}
       {incModal  && <IncomeModal inc={incModal.id?incModal:null} onSave={saveInc} onClose={()=>setIncModal(null)}/>}
@@ -1027,12 +1044,56 @@ const INIT = {
     debts:  DEFAULT_DEBTS,
   },
   chores: { rate: 5, kids: DEFAULT_KIDS },
+  settings: { showDebts: true, showChores: true, showEomAlerts: true },
 };
 // @@END:INIT@@
 
+// Feature toggles (P2). Live in appData.settings so they persist with everything
+// else. All on by default; older saves without a settings object get defaults.
+const DEFAULT_SETTINGS = { showDebts: true, showChores: true, showEomAlerts: true };
+const normalize = d => {
+  const base = d || INIT;
+  return { ...base, settings: { ...DEFAULT_SETTINGS, ...(base.settings || {}) } };
+};
+
+// ── SETTINGS TAB ──────────────────────────────────────────────────────────────
+
+function SettingsTab({ settings, onChange }) {
+  const rows = [
+    { key:'showDebts',     label:'Debts & Credit section', desc:'Show the debts table inside Family Details.' },
+    { key:'showChores',    label:'Chores tab',             desc:'Show the kids’ chore & allowance tab.' },
+    { key:'showEomAlerts', label:'End-of-Month summary & alerts', desc:'Show the EOM balance grid and low-balance warnings in Family Details.' },
+  ];
+  const toggle = key => onChange({ ...settings, [key]: !settings[key] });
+  return (
+    <div>
+      <div className="section-header"><span className="section-title">Settings</span></div>
+      <div className="card" style={{maxWidth:'560px'}}>
+        <div className="settings-list">
+          {rows.map(r => (
+            <div key={r.key} className="settings-row">
+              <div style={{paddingRight:'16px'}}>
+                <div className="settings-row-label">{r.label}</div>
+                <div className="settings-row-desc">{r.desc}</div>
+              </div>
+              <label className="switch">
+                <input type="checkbox" checked={!!settings[r.key]} onChange={()=>toggle(r.key)}/>
+                <span className="switch-track"><span className="switch-thumb"></span></span>
+              </label>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div style={{fontSize:'11.5px',color:'var(--ink-light)',marginTop:'12px',maxWidth:'560px'}}>
+        Turning a feature off just hides it — your data stays saved.
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [tab, setTab] = useState('family');
-  const [appData, setAppData] = useState(() => loadData() || INIT);
+  const [appData, setAppData] = useState(() => normalize(loadData() || INIT));
 
   // Session state. In file:// mode there's no server, so nothing to check.
   const [sessionChecked, setSessionChecked] = useState(!SERVER_MODE);
@@ -1085,7 +1146,7 @@ function App() {
           setToken(''); setNeedsLogin(true); setUser(null); return;   // session expired
         }
         if (server && typeof server === 'object') {
-          setAppData(server);            // adopt the server copy
+          setAppData(normalize(server)); // adopt the server copy
           saveData(server);              // and cache it locally
         } else if (server === null) {
           writeServerData(appData);      // nothing saved yet -> seed
@@ -1121,13 +1182,20 @@ function App() {
     setAppData(INIT);
   };
 
-  const updateFamily = d => setAppData(a => ({ ...a, family: d }));
-  const updateChores = d => setAppData(a => ({ ...a, chores: d }));
+  const updateFamily   = d => setAppData(a => ({ ...a, family: d }));
+  const updateChores   = d => setAppData(a => ({ ...a, chores: d }));
+  const updateSettings = d => setAppData(a => ({ ...a, settings: d }));
 
+  const settings = appData.settings || DEFAULT_SETTINGS;
+
+  // Tabs are filtered by the feature toggles; Settings is always available.
   const TABS = [
     { id:'family', label:'Family Details' },
-    { id:'chores', label:'Chores'        },
+    ...(settings.showChores ? [{ id:'chores', label:'Chores' }] : []),
+    { id:'settings', label:'Settings' },
   ];
+  // If the active tab was just hidden, fall back to Family Details.
+  const activeTab = TABS.some(t => t.id === tab) ? tab : 'family';
 
   if (SERVER_MODE && !sessionChecked) return null;   // brief: checking session
   if (needsLogin) return <LoginScreen onLogin={onLogin}/>;
@@ -1144,7 +1212,7 @@ function App() {
             {/* Desktop: horizontal tabs */}
             <div className="nav-desktop">
               {TABS.map(t => (
-                <button key={t.id} className={`nav-btn ${tab===t.id?'active':''}`} onClick={()=>setTab(t.id)}>
+                <button key={t.id} className={`nav-btn ${activeTab===t.id?'active':''}`} onClick={()=>setTab(t.id)}>
                   {t.label}
                 </button>
               ))}
@@ -1157,7 +1225,7 @@ function App() {
             </div>
             {/* Mobile: dropdown so long tab names never overflow */}
             <div className="nav-mobile">
-              <select className="nav-select" value={tab} onChange={e=>setTab(e.target.value)}>
+              <select className="nav-select" value={activeTab} onChange={e=>setTab(e.target.value)}>
                 {TABS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
               {user && (
@@ -1170,8 +1238,9 @@ function App() {
         </div>
       </header>
       <main>
-        {tab === 'family' && <FamilyDetailsTab data={appData.family} onChange={updateFamily}/>}
-        {tab === 'chores' && <ChoreBreakTab    data={appData.chores} onChange={updateChores}/>}
+        {activeTab === 'family'   && <FamilyDetailsTab data={appData.family} onChange={updateFamily} settings={settings}/>}
+        {activeTab === 'chores'   && <ChoreBreakTab    data={appData.chores} onChange={updateChores}/>}
+        {activeTab === 'settings' && <SettingsTab      settings={settings}   onChange={updateSettings}/>}
       </main>
     </>
   );
