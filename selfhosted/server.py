@@ -329,6 +329,41 @@ async def reset_request(request: Request):
     return JSONResponse({"ok": True})
 
 
+@app.post("/api/change-password")
+async def change_password(request: Request, session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    """A logged-in user changes their own password (current + new)."""
+    tok = session_token or bearer_token(authorization)
+    username = require_user(tok)
+    if bcrypt is None:
+        raise HTTPException(status_code=500, detail="bcrypt not installed")
+    try:
+        body = await request.json()
+        current = body.get("current", "")
+        new = body.get("new", "")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid request")
+    rec = user_record(username)
+    if not rec or not bcrypt.checkpw(current.encode(), rec["hash"].encode()):
+        raise HTTPException(status_code=403, detail="Current password is incorrect")
+    if len(new) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    users = load_users()
+    users[username] = {"hash": bcrypt.hashpw(new.encode(), bcrypt.gensalt()).decode(), "role": rec["role"]}
+    save_users(users)
+    # Sign out this user's OTHER sessions (keep the current one), and clear any
+    # pending reset request for them.
+    for t in [t for t, u in user_sessions.items() if u == username and t != tok]:
+        user_sessions.pop(t, None)
+    reqs = read_json(RESET_FILE) or []
+    remaining = [r for r in reqs if r.get("username") != username]
+    if len(remaining) != len(reqs):
+        try:
+            atomic_write(RESET_FILE, json.dumps(remaining, indent=2))
+        except OSError:
+            pass
+    return JSONResponse({"ok": True})
+
+
 @app.get("/api/data")
 def get_data(session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
     """Return the saved data object, or null if none exists yet."""

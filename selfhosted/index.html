@@ -1096,6 +1096,47 @@ function ToggleRow({ label, desc, checked, onToggle }) {
   );
 }
 
+function ChangePasswordCard() {
+  const [cur, setCur] = useState('');
+  const [nw, setNw]   = useState('');
+  const [cf, setCf]   = useState('');
+  const [msg, setMsg] = useState(null);   // { ok, text }
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!cur || !nw) { setMsg({ ok:false, text:'Fill in your current and new password.' }); return; }
+    if (nw !== cf)   { setMsg({ ok:false, text:'The new passwords don’t match.' }); return; }
+    if (nw.length < 8) { setMsg({ ok:false, text:'New password must be at least 8 characters.' }); return; }
+    setBusy(true); setMsg(null);
+    try {
+      const res = await fetch('/api/change-password', {
+        method:'POST', headers:{ 'Content-Type':'application/json', ...authHeaders() },
+        body: JSON.stringify({ current: cur, new: nw }), credentials:'include',
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) { setMsg({ ok:true, text:'Password changed.' }); setCur(''); setNw(''); setCf(''); }
+      else setMsg({ ok:false, text: d.detail || 'Could not change password.' });
+    } catch { setMsg({ ok:false, text:'Could not reach server.' }); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <div className="section-header" style={{marginTop:'22px'}}><span className="section-title">Your Password</span></div>
+      <div className="card" style={{maxWidth:'560px'}}>
+        <label className="input-label">Current password</label>
+        <input className="input" style={{marginBottom:'12px'}} type="password" value={cur} onChange={e=>setCur(e.target.value)} autoComplete="current-password"/>
+        <label className="input-label">New password</label>
+        <input className="input" style={{marginBottom:'12px'}} type="password" value={nw} onChange={e=>setNw(e.target.value)} autoComplete="new-password"/>
+        <label className="input-label">Confirm new password</label>
+        <input className="input" style={{marginBottom:'14px'}} type="password" value={cf} onChange={e=>setCf(e.target.value)} onKeyDown={e=>e.key==='Enter'&&submit()} autoComplete="new-password"/>
+        {msg && <div style={{fontSize:'12.5px',marginBottom:'12px',color: msg.ok ? 'var(--sage-dark)' : 'var(--rose-dark)'}}>{msg.text}</div>}
+        <button className="btn btn-primary" style={{fontSize:'11px',opacity:busy?0.7:1}} onClick={submit} disabled={busy}>Change password</button>
+      </div>
+    </>
+  );
+}
+
 function SettingsTab({ settings, onChange, role }) {
   const rows = [
     { key:'showDebts',     label:'Debts & Credit section', desc:'Show the debts table inside Family Details.' },
@@ -1111,6 +1152,8 @@ function SettingsTab({ settings, onChange, role }) {
           {rows.map(r => <ToggleRow key={r.key} label={r.label} desc={r.desc} checked={settings[r.key]} onToggle={()=>toggle(r.key)}/>)}
         </div>
       </div>
+
+      {role && <ChangePasswordCard/>}
 
       {(role === 'parent' || role === 'admin') && (
         <>
