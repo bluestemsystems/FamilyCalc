@@ -132,10 +132,15 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
       padding: 10px 0;
       border-bottom: 1px solid var(--border);
       font-size: 14px;
       font-family: var(--mono);
+    }
+    .user-list input[type=password] {
+      width: 130px; padding: 5px 8px; font-size: 12px; margin: 0;
     }
     .user-list li:last-child { border-bottom: none; }
     .user-list .empty { color: var(--ink-light); font-size: 13px; font-family: var(--font); padding: 8px 0; }
@@ -169,6 +174,13 @@
 
   <!-- Admin panel -->
   <div id="admin-view">
+    <!-- Password reset requests (only shown when there are any) -->
+    <div class="card" id="reset-card" style="display:none;border-color:var(--accent);">
+      <h2>Password reset requests</h2>
+      <ul class="user-list" id="reset-list"></ul>
+      <p style="font-size:12px;color:var(--ink-light);margin-top:10px;">Set a new password for the user below, then tell them what it is.</p>
+    </div>
+
     <!-- User list -->
     <div class="card">
       <h2>Users</h2>
@@ -216,8 +228,23 @@
 
   async function init() {
     const res = await api('/api/admin/users');
-    if (res.ok) { showAdminView(); renderUsers(await res.json()); }
+    if (res.ok) { showAdminView(); renderUsers(await res.json()); loadResets(); }
     else showLoginView();
+  }
+
+  async function loadResets() {
+    const res = await api('/api/admin/reset-requests');
+    if (!res.ok) return;
+    const reqs = (await res.json()).requests || [];
+    const card = document.getElementById('reset-card');
+    const list = document.getElementById('reset-list');
+    if (reqs.length === 0) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    list.innerHTML = reqs.map(r => `
+      <li>
+        <span>${r.username}</span>
+        <span style="font-size:11px;color:var(--ink-light);">${(r.at || '').replace('T', ' ').replace('+00:00', ' UTC')}</span>
+      </li>`).join('');
   }
 
   function showLoginView() {
@@ -235,6 +262,7 @@
     const res = await api('/api/admin/users');
     if (!res.ok) { showLoginView(); return; }
     renderUsers(await res.json());
+    loadResets();
   }
 
   function renderUsers(data) {
@@ -246,10 +274,13 @@
     list.innerHTML = data.users.map(u => `
       <li>
         <span>${u.username}</span>
-        <span style="display:flex;gap:8px;align-items:center;">
+        <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <select onchange="setRole('${u.username}', this.value)" style="padding:4px 8px;font-size:12px;font-family:var(--mono);border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--ink);">
             ${ROLES.map(r => `<option value="${r}"${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}
           </select>
+          <input type="password" id="pw-${u.username}" placeholder="new password" autocomplete="new-password"
+            onkeydown="if(event.key==='Enter')setPassword('${u.username}')">
+          <button class="btn-secondary" style="padding:5px 10px;font-size:12px;" onclick="setPassword('${u.username}')">Set PW</button>
           <button class="btn-danger" onclick="deleteUser('${u.username}')">Delete</button>
         </span>
       </li>
@@ -262,6 +293,17 @@
     });
     if (!res.ok) { const d = await res.json().catch(()=>({})); alert(d.detail || 'Could not change role'); }
     loadUsers();
+  }
+
+  async function setPassword(username) {
+    const el = document.getElementById('pw-' + username);
+    const password = el.value;
+    if (!password) return;
+    const res = await api(`/api/admin/users/${username}/password`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+    });
+    if (res.ok) { el.value = ''; alert(`Password updated for "${username}". Tell them the new password.`); loadUsers(); }
+    else { const d = await res.json().catch(()=>({})); alert(d.detail || 'Could not set password'); }
   }
 
   async function addUser() {

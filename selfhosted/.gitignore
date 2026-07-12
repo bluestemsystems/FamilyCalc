@@ -5,3 +5,4 @@ users.json
 *.log
 __pycache__/
 .DS_Store
+reset_requests.json

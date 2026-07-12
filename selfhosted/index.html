@@ -988,6 +988,7 @@ function LoginScreen({ onLogin }) {
   const [password, setPassword] = useState('');
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
+  const [resetNote, setResetNote] = useState('');
 
   const submit = async () => {
     if (!username || !password) { setError('Username and password required'); return; }
@@ -1010,6 +1011,18 @@ function LoginScreen({ onLogin }) {
   };
   const onKey = e => { if (e.key === 'Enter') submit(); };
 
+  const requestReset = async () => {
+    if (!username) { setError('Enter your username first, then tap “Forgot password?”'); return; }
+    setError('');
+    try {
+      await fetch('/api/reset-request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }), credentials: 'include',
+      });
+    } catch {}
+    setResetNote('If that account exists, a reset request was sent to the family admin. They’ll set you a new password.');
+  };
+
   return (
     <div style={{minHeight:'100vh',display:'flex',alignItems:'center',justifyContent:'center',padding:'20px',background:'var(--cream)'}}>
       <div className="card-elevated" style={{width:'100%',maxWidth:'360px',padding:'36px 32px'}}>
@@ -1028,6 +1041,14 @@ function LoginScreen({ onLogin }) {
         {error && <div style={{fontSize:'12.5px',color:'var(--rose-dark)',marginBottom:'14px'}}>{error}</div>}
         <button className="btn btn-primary" style={{width:'100%',padding:'11px',fontSize:'12px',opacity:loading?0.7:1}}
           onClick={submit} disabled={loading}>{loading ? 'Signing in…' : 'Sign In'}</button>
+        {resetNote
+          ? <div style={{fontSize:'12px',color:'var(--sage-dark)',marginTop:'14px',textAlign:'center'}}>{resetNote}</div>
+          : <div style={{textAlign:'center',marginTop:'14px'}}>
+              <button type="button" onClick={requestReset}
+                style={{background:'none',border:'none',color:'var(--ink-light)',fontSize:'12px',cursor:'pointer',textDecoration:'underline'}}>
+                Forgot password?
+              </button>
+            </div>}
       </div>
     </div>
   );

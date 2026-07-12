@@ -43,6 +43,11 @@ backend is adapted, with thanks, from Nate's self-hosted fork (nn04).
 import json
 import os
 import secrets
+import smtplib
+import ssl
+import time
+from datetime import datetime, timezone
+from email.message import EmailMessage
 from pathlib import Path
 
 from fastapi import Cookie, FastAPI, Header, HTTPException, Request
@@ -77,6 +82,15 @@ COOKIE_SECURE = _truthy(os.environ.get("COOKIE_SECURE", "false"))
 # deployment isn't locked out. Inert once any user exists.
 INITIAL_ADMIN_USER = os.environ.get("INITIAL_ADMIN_USER", "").strip().lower()
 INITIAL_ADMIN_PASSWORD = os.environ.get("INITIAL_ADMIN_PASSWORD", "")
+# Password-reset request emails (optional). For Gmail, use an App Password in
+# SMTP_PASSWORD. If unset, reset requests are still recorded for the admin to see.
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_TO = os.environ.get("SMTP_TO", "") or SMTP_USER
+APP_URL = os.environ.get("APP_URL", "").rstrip("/")
+EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASSWORD and SMTP_TO)
 
 app = FastAPI(title="Family Calculator")
 
@@ -116,6 +130,32 @@ def save_users(users: dict):
 
 def user_data_file(username: str) -> Path:
     return DATA_DIR / f"data_{username}.json"
+
+
+RESET_FILE = DATA_DIR / "reset_requests.json"
+_reset_last: dict[str, float] = {}   # username -> last reset-request time (rate limit)
+
+
+def send_reset_email(username: str) -> bool:
+    """Email the admin that a user asked for a password reset. No-op if SMTP unset."""
+    if not EMAIL_ENABLED:
+        return False
+    body = f"{username} requested a password reset for Family Calculator.\n\n"
+    body += (f"Reset it here: {APP_URL}/admin\n" if APP_URL
+             else "Reset it in the app: Settings -> Manage users (or /admin).\n")
+    msg = EmailMessage()
+    msg["Subject"] = f"Family Calculator: password reset requested — {username}"
+    msg["From"] = SMTP_USER
+    msg["To"] = SMTP_TO
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as s:
+            s.starttls(context=ssl.create_default_context())
+            s.login(SMTP_USER, SMTP_PASSWORD)
+            s.send_message(msg)
+        return True
+    except Exception:
+        return False
 
 
 # users.json entries are either the legacy bare bcrypt-hash string or the newer
@@ -265,6 +305,30 @@ def logout(session_token: str | None = Cookie(default=None), authorization: str 
     return resp
 
 
+@app.post("/api/reset-request")
+async def reset_request(request: Request):
+    """A user asks the admin to reset their password. Records it and emails the
+    admin. Always responds ok (never reveals whether the account exists)."""
+    if not AUTH_ENABLED:
+        raise HTTPException(status_code=404, detail="not found")
+    try:
+        username = (await request.json()).get("username", "").strip().lower()
+    except Exception:
+        username = ""
+    if username and user_record(username):
+        now = time.time()
+        if now - _reset_last.get(username, 0) > 600:   # at most one email / 10 min
+            _reset_last[username] = now
+            reqs = [r for r in (read_json(RESET_FILE) or []) if r.get("username") != username]
+            reqs.append({"username": username, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            try:
+                atomic_write(RESET_FILE, json.dumps(reqs[-50:], indent=2))
+            except OSError:
+                pass
+            send_reset_email(username)
+    return JSONResponse({"ok": True})
+
+
 @app.get("/api/data")
 def get_data(session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
     """Return the saved data object, or null if none exists yet."""
@@ -388,6 +452,42 @@ async def set_user_role(username: str, request: Request, session_token: str | No
     users[username] = {"hash": rec["hash"], "role": role}
     save_users(users)
     return JSONResponse({"ok": True, "username": username, "role": role})
+
+
+@app.post("/api/admin/users/{username}/password")
+async def set_user_password(username: str, request: Request, session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    require_admin(session_token or bearer_token(authorization))
+    if bcrypt is None:
+        raise HTTPException(status_code=500, detail="bcrypt not installed")
+    try:
+        password = (await request.json()).get("password", "")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid request")
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    users = load_users()
+    rec = user_record(username, users)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    users[username] = {"hash": bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(), "role": rec["role"]}
+    save_users(users)
+    # Force re-login everywhere for this user, and clear their pending reset request.
+    for t in [t for t, u in user_sessions.items() if u == username]:
+        user_sessions.pop(t, None)
+    reqs = read_json(RESET_FILE) or []
+    remaining = [r for r in reqs if r.get("username") != username]
+    if len(remaining) != len(reqs):
+        try:
+            atomic_write(RESET_FILE, json.dumps(remaining, indent=2))
+        except OSError:
+            pass
+    return JSONResponse({"ok": True, "username": username})
+
+
+@app.get("/api/admin/reset-requests")
+def list_reset_requests(session_token: str | None = Cookie(default=None), authorization: str | None = Header(default=None)):
+    require_admin(session_token or bearer_token(authorization))
+    return JSONResponse({"requests": read_json(RESET_FILE) or []}, headers=NO_CACHE)
 
 
 @app.delete("/api/admin/users/{username}")

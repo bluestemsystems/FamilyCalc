@@ -58,7 +58,16 @@ Or use the provided `docker-compose.yml` (edit the env vars first): `docker comp
 | `INITIAL_ADMIN_USER`     | *(unset)*   | Seeds this admin on a fresh, empty user store. Inert once any user exists. |
 | `INITIAL_ADMIN_PASSWORD` | *(unset)*   | Password for the seeded admin (min 8 chars). |
 | `COOKIE_SECURE`          | `false`     | `true` when the browser reaches the app over HTTPS **directly**. Leave `false` behind a TLS-terminating proxy. |
+| `SMTP_USER` / `SMTP_PASSWORD` | *(unset)* | Optional. Email the admin on a "Forgot password?" request. For Gmail, `SMTP_PASSWORD` is an **App Password**. Without these, requests still appear in `/admin`. |
+| `SMTP_TO` / `APP_URL`    | *(unset)*   | `SMTP_TO` defaults to `SMTP_USER`. `APP_URL` puts a direct `/admin` link in the email. |
 | `DATA_DIR`               | `/app/data` | Where data files live (mount a volume here). |
+
+## Password resets
+
+Members have no self-service password change. If someone forgets theirs, they tap
+**"Forgot password?"** on the login screen; the request is recorded (and emailed to
+the admin if SMTP is configured). An **admin** then sets a new password from `/admin`
+(or **Settings → Manage users**), which also signs that user out everywhere.
 
 ## Data storage
 

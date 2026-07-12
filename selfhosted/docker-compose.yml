@@ -20,6 +20,13 @@ services:
       # Leave "false" behind a TLS-terminating reverse proxy (Nginx Proxy Manager,
       # Caddy, Cloudflare, etc.).
       COOKIE_SECURE: "false"
+      # OPTIONAL — email the admin when a user taps "Forgot password?". For Gmail,
+      # SMTP_PASSWORD is an App Password (myaccount.google.com → App passwords).
+      # Without these, reset requests still show up in /admin, just no email.
+      # SMTP_USER: "you@gmail.com"
+      # SMTP_PASSWORD: "your-16-char-app-password"
+      # SMTP_TO: "you@gmail.com"          # defaults to SMTP_USER
+      # APP_URL: "https://familycalc.example.com"   # for the reset link in the email
 
 volumes:
   familycalc-data:
