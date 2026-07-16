@@ -304,17 +304,40 @@ function generateProjection(startBalance, startDateStr, bills, incomeList, month
   const entries = [];
   let order = 0;
 
-  // Bills — monthly on dueDay
+  // Bills — recur per cadence (bills saved before cadences existed are monthly)
   for (const bill of bills) {
-    let cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
-    while (cursor <= endDate) {
-      const yr = cursor.getFullYear(), mo = cursor.getMonth();
-      const day = Math.min(bill.dueDay, lastDOM(yr, mo));
-      const d = new Date(yr, mo, day);
+    const cad = bill.cadence || 'monthly';
+    const push = d => {
       if (d >= startDate && d <= endDate) {
         entries.push({ date: d, dateStr: d.toISOString().slice(0,10), name: bill.name, amount: -bill.amount, type: 'bill', order: order++ });
       }
-      cursor.setMonth(cursor.getMonth() + 1);
+    };
+    if (cad === 'monthly') {
+      let cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+      while (cursor <= endDate) {
+        const yr = cursor.getFullYear(), mo = cursor.getMonth();
+        push(new Date(yr, mo, Math.min(bill.dueDay, lastDOM(yr, mo))));
+        cursor.setMonth(cursor.getMonth() + 1);
+      }
+    } else if (cad === 'weekly') {
+      const wd = bill.weekday ?? 5;
+      let d = new Date(startDate);
+      while (d.getDay() !== wd) d.setDate(d.getDate() + 1);
+      while (d <= endDate) { push(new Date(d)); d.setDate(d.getDate() + 7); }
+    } else if (cad === 'biweekly') {
+      let d = new Date((bill.startDate || startDateStr) + 'T00:00:00');
+      while (d < startDate) d.setDate(d.getDate() + 14);
+      while (d <= endDate) { push(new Date(d)); d.setDate(d.getDate() + 14); }
+    } else { // 'every-n-months' | 'yearly' — anchored to a known due date, stepped by interval
+      const interval = cad === 'yearly' ? 12 : Math.max(1, parseInt(bill.intervalMonths, 10) || 3);
+      const anchor = new Date((bill.nextDate || startDateStr) + 'T00:00:00');
+      let months = anchor.getFullYear() * 12 + anchor.getMonth();
+      const endMonths = endDate.getFullYear() * 12 + endDate.getMonth();
+      while (months <= endMonths) {
+        const yr = Math.floor(months / 12), mo = months % 12;
+        push(new Date(yr, mo, Math.min(anchor.getDate(), lastDOM(yr, mo))));
+        months += interval;
+      }
     }
   }
 
@@ -379,12 +402,30 @@ function eomSummary(projection) {
 
 // ── BILL MODAL ────────────────────────────────────────────────────────────────
 
+const WEEKDAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
 function BillModal({ bill, onSave, onClose }) {
-  const [form, setForm] = useState(bill || { name:'', amount:'', dueDay:'' });
+  const [form, setForm] = useState({
+    name:'', amount:'', cadence:'monthly', dueDay:'', weekday:'5',
+    startDate: localToday(), intervalMonths:'3', nextDate: localToday(),
+    ...(bill || {}),
+  });
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
   const submit = () => {
-    if (!form.name || form.dueDay === '') return;
-    onSave({ id: bill?.id || uid(), name: form.name.trim(), amount: parseFloat(form.amount)||0, dueDay: parseInt(form.dueDay)||1 });
+    if (!form.name) return;
+    const base = { id: bill?.id || uid(), name: form.name.trim(), amount: parseFloat(form.amount)||0, cadence: form.cadence };
+    if (form.cadence === 'monthly') {
+      if (form.dueDay === '') return;
+      onSave({ ...base, dueDay: parseInt(form.dueDay)||1 });
+    } else if (form.cadence === 'weekly') {
+      onSave({ ...base, weekday: parseInt(form.weekday)||0 });
+    } else if (form.cadence === 'biweekly') {
+      onSave({ ...base, startDate: form.startDate || localToday() });
+    } else if (form.cadence === 'yearly') {
+      onSave({ ...base, nextDate: form.nextDate || localToday() });
+    } else {
+      onSave({ ...base, intervalMonths: Math.max(2, parseInt(form.intervalMonths)||3), nextDate: form.nextDate || localToday() });
+    }
   };
   return (
     <div className="overlay" onClick={onClose}>
@@ -394,8 +435,38 @@ function BillModal({ bill, onSave, onClose }) {
           <div><label className="input-label">Name</label><input className="input" value={form.name} onChange={set('name')} placeholder="e.g. Electric"/></div>
           <div className="form-row form-row-2">
             <div><label className="input-label">Amount ($)</label><input className="input" type="number" step="0.01" value={form.amount} onChange={set('amount')} placeholder="0.00"/></div>
-            <div><label className="input-label">Due Day (1–31)</label><input className="input" type="number" min="1" max="31" value={form.dueDay} onChange={set('dueDay')} placeholder="1"/></div>
+            <div><label className="input-label">Cadence</label>
+              <select className="input" value={form.cadence} onChange={set('cadence')}>
+                <option value="monthly">Monthly</option>
+                <option value="weekly">Weekly</option>
+                <option value="biweekly">Bi-Weekly</option>
+                <option value="every-n-months">Every N Months</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </div>
           </div>
+          {form.cadence === 'monthly' && (
+            <div><label className="input-label">Due Day (1–31)</label><input className="input" type="number" min="1" max="31" value={form.dueDay} onChange={set('dueDay')} placeholder="1"/></div>
+          )}
+          {form.cadence === 'weekly' && (
+            <div><label className="input-label">Day of Week</label>
+              <select className="input" value={form.weekday} onChange={set('weekday')}>
+                {WEEKDAY_NAMES.map((n, i) => <option key={i} value={i}>{n}</option>)}
+              </select>
+            </div>
+          )}
+          {form.cadence === 'biweekly' && (
+            <div><label className="input-label">Cycle Start Date (a day it's due)</label><input className="input" type="date" value={form.startDate} onChange={set('startDate')}/></div>
+          )}
+          {form.cadence === 'every-n-months' && (
+            <div className="form-row form-row-2">
+              <div><label className="input-label">Every ___ Months</label><input className="input" type="number" min="2" max="24" value={form.intervalMonths} onChange={set('intervalMonths')} placeholder="3"/></div>
+              <div><label className="input-label">Next Due Date</label><input className="input" type="date" value={form.nextDate} onChange={set('nextDate')}/></div>
+            </div>
+          )}
+          {form.cadence === 'yearly' && (
+            <div><label className="input-label">Next Due Date</label><input className="input" type="date" value={form.nextDate} onChange={set('nextDate')}/></div>
+          )}
           <div style={{fontSize:'11px',color:'var(--ink-light)'}}>Set amount to 0 to track due dates without affecting the balance.</div>
           <div style={{display:'flex',gap:'8px',justifyContent:'flex-end',marginTop:'8px'}}>
             <button className="btn btn-ghost btn-sm" onClick={onClose}>Cancel</button>
@@ -555,7 +626,14 @@ function FamilyDetailsTab({ data, onChange, settings, readOnly }) {
     if (i.cadence==='2x-month') return s + i.amount*2;
     return s + i.amount;
   }, 0);
-  const monthlyOut = bills.filter(b=>b.amount>0).reduce((s,b) => s+b.amount, 0);
+  const monthlyOut = bills.filter(b=>b.amount>0).reduce((s,b) => {
+    const cad = b.cadence || 'monthly';
+    if (cad==='weekly')   return s + b.amount*52/12;
+    if (cad==='biweekly') return s + b.amount*26/12;
+    if (cad==='yearly')   return s + b.amount/12;
+    if (cad==='every-n-months') return s + b.amount/(parseInt(b.intervalMonths)||3);
+    return s + b.amount;
+  }, 0);
 
   const update = k => v => onChange({ ...data, [k]: v });
 
@@ -581,6 +659,19 @@ function FamilyDetailsTab({ data, onChange, settings, readOnly }) {
   const delDebt = id => onChange({ ...data, debts: debts.filter(d=>d.id!==id) });
 
   const cadenceLabel = { biweekly:'Bi-weekly', '2x-month':'2× / mo', monthly:'Monthly' };
+  const ord = n => `${n}${['st','nd','rd'][n-1]||'th'}`;
+  const billCadence = b => {
+    const cad = b.cadence || 'monthly';
+    if (cad==='every-n-months') return `Every ${b.intervalMonths||3} mo`;
+    return { monthly:'Monthly', weekly:'Weekly', biweekly:'Bi-weekly', yearly:'Yearly' }[cad] || cad;
+  };
+  const billSchedule = b => {
+    const cad = b.cadence || 'monthly';
+    if (cad==='monthly')  return `${ord(b.dueDay)} of month`;
+    if (cad==='weekly')   return `every ${WEEKDAY_NAMES[b.weekday ?? 5]}`;
+    if (cad==='biweekly') return `every 2 wks from ${fmtDate(b.startDate)}`;
+    return `next due ${fmtDate(b.nextDate)}`;
+  };
 
   return (
     <div>
@@ -599,7 +690,7 @@ function FamilyDetailsTab({ data, onChange, settings, readOnly }) {
         <div className="stat-card" style={{borderTopColor:'var(--rose-dark)'}}>
           <div className="stat-label">Monthly Bills</div>
           <div className="stat-number" style={{color:'var(--rose-dark)'}}>{fmtMoney(monthlyOut)}</div>
-          <div className="stat-sub">recurring only</div>
+          <div className="stat-sub">est. per month (annual &amp; periodic averaged in)</div>
         </div>
         <div className="stat-card" style={{borderTopColor: monthlyIn-monthlyOut>=0 ? 'var(--sage)' : 'var(--rose-dark)'}}>
           <div className="stat-label">Net Monthly</div>
@@ -717,14 +808,15 @@ function FamilyDetailsTab({ data, onChange, settings, readOnly }) {
           {!readOnly && <button className="btn btn-primary btn-sm" onClick={()=>setBillModal({})}>+ Add Bill</button>}
         </div>
         <div style={{border:'1px solid var(--border)',borderRadius:'6px',overflow:'auto'}}>
-          <table className="data-table" style={{width:'100%',minWidth:'460px'}}>
-            <thead><tr><th>Name</th><th className="td-right">Amount</th><th className="td-center">Due Day</th><th/></tr></thead>
+          <table className="data-table" style={{width:'100%',minWidth:'560px'}}>
+            <thead><tr><th>Name</th><th className="td-right">Amount</th><th>Cadence</th><th>Schedule</th><th/></tr></thead>
             <tbody>
               {bills.map(b => (
                 <tr key={b.id}>
                   <td>{b.name}</td>
                   <td className={`td-right ${b.amount>0?'amt-expense':'amt-zero'}`}>{b.amount>0?fmtMoney(-b.amount):'—'}</td>
-                  <td className="td-center" style={{color:'var(--ink-light)',fontSize:'12px'}}>{b.dueDay}{['st','nd','rd'][b.dueDay-1]||'th'}</td>
+                  <td style={{color:'var(--ink-light)',fontSize:'12px'}}>{billCadence(b)}</td>
+                  <td style={{color:'var(--ink-light)',fontSize:'11px'}}>{billSchedule(b)}</td>
                   <td className="td-right" style={{whiteSpace:'nowrap'}}>
                     {!readOnly && <button className="icon-btn" onClick={()=>setBillModal(b)} title="Edit">✎</button>}
                     {!readOnly && <button className="icon-btn danger" onClick={()=>delBill(b.id)} title="Delete">✕</button>}
