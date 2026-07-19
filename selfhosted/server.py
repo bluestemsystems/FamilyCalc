@@ -412,7 +412,7 @@ def main_family(session_token: str | None = Cookie(default=None), authorization:
     require_user(session_token or bearer_token(authorization))
     users = load_users()
     for u in users:
-        if user_role(u, users) == "parent":
+        if user_role(u, users) in ("parent", "admin"):
             data = read_json(user_data_file(u)) or {}
             if (data.get("settings") or {}).get("childrenCanViewFamily"):
                 return JSONResponse(family_view(u), headers=NO_CACHE)

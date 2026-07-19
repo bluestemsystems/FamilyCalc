@@ -274,16 +274,23 @@ const DEFAULT_KIDS = [];
 
 const STORAGE_KEY = 'family-calc-data';
 
+// The local cache is namespaced per signed-in user so accounts sharing a
+// device (family laptop) never see or seed each other's cached data. Open
+// mode / pre-auth uses the bare key.
+let storageUser = '';
+const setStorageUser = u => { storageUser = u || ''; };
+const storageKey = () => (storageUser ? STORAGE_KEY + ':' + storageUser : STORAGE_KEY);
+
 function loadData() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     if (raw) return JSON.parse(raw);
   } catch {}
   return null;
 }
 
 function saveData(data) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
+  try { localStorage.setItem(storageKey(), JSON.stringify(data)); } catch {}
 }
 
 // Session token (multi-user mode). Stored in localStorage and sent as a Bearer
@@ -1163,6 +1170,16 @@ const INIT = {
 };
 // @@END:INIT@@
 
+// What a brand-new multi-user account starts with: an empty personal ledger.
+// INIT (above) is the OPEN-mode seed for the main family file; per-user
+// accounts must never inherit it, or every member's first login would clone
+// the family's data into their own editable page.
+const BLANK_INIT = {
+  family: { startBalance: 0, startDate: localToday(), projMonths: 12, bills: [], income: [], debts: [] },
+  chores: { rate: INIT.chores.rate, kids: [] },
+  settings: { ...INIT.settings },
+};
+
 // Feature toggles (P2). Live in appData.settings so they persist with everything
 // else. All on by default; older saves without a settings object get defaults.
 const DEFAULT_SETTINGS = { showDebts: true, showChores: true, showEomAlerts: true, childrenCanViewFamily: false };
@@ -1289,6 +1306,8 @@ function FamilyPane({ data, onChange, settings, role, user }) {
     (async () => {
       const list = [];
       try {
+        // Parents/admins get the member switcher. Members see the shared
+        // family finances via their own top-level "Family Details" tab instead.
         if (role === 'parent' || role === 'admin') {
           const res = await fetch('/api/members', { headers: { ...authHeaders() }, credentials: 'include' });
           if (res.ok) {
@@ -1296,9 +1315,6 @@ function FamilyPane({ data, onChange, settings, role, user }) {
               .filter(m => m.username !== user)
               .forEach(m => list.push({ key: 'member:' + m.username, label: m.username + (m.role === 'parent' ? ' (parent)' : '') }));
           }
-        } else {
-          const res = await fetch('/api/main-family', { headers: { ...authHeaders() }, credentials: 'include' });
-          if (res.ok) list.push({ key: 'family', label: 'Family finances' });
         }
       } catch {}
       if (!cancelled) setTargets(list);
@@ -1311,7 +1327,7 @@ function FamilyPane({ data, onChange, settings, role, user }) {
     let cancelled = false;
     setLoading(true);
     (async () => {
-      const url = view === 'family' ? '/api/main-family' : '/api/member-data/' + view.slice(7);
+      const url = '/api/member-data/' + view.slice(7);
       try {
         const res = await fetch(url, { headers: { ...authHeaders() }, credentials: 'include' });
         if (!cancelled) setViewData(res.ok ? await res.json() : null);
@@ -1351,6 +1367,33 @@ function FamilyPane({ data, onChange, settings, role, user }) {
   );
 }
 
+// Read-only view of the shared family finances — a member account's own
+// "Family Details" tab, shown when a parent has turned on Family Sharing.
+function FamilyViewTab() {
+  const [state, setState] = useState({ loading: true, view: null });
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/main-family', { headers: { ...authHeaders() }, credentials: 'include' });
+        const view = res.ok ? await res.json() : null;
+        if (!cancelled) setState({ loading: false, view });
+      } catch { if (!cancelled) setState({ loading: false, view: null }); }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  if (state.loading) return <div className="empty-state">Loading…</div>;
+  if (!state.view || !state.view.family) return <div className="empty-state">Nothing to show yet.</div>;
+  return (
+    <div>
+      <div className="alert-banner" style={{background:'var(--sage-light)',borderLeft:'4px solid var(--sage)',color:'var(--sage-dark)',cursor:'default'}}>
+        👁 Family finances — read-only
+      </div>
+      <FamilyDetailsTab data={state.view.family} onChange={()=>{}} settings={{ ...DEFAULT_SETTINGS, ...(state.view.settings || {}) }} readOnly/>
+    </div>
+  );
+}
+
 function App() {
   const [tab, setTab] = useState('family');
   const [appData, setAppData] = useState(() => normalize(loadData() || INIT));
@@ -1383,7 +1426,15 @@ function App() {
           setNeedsLogin(true);
         } else if (res.ok) {
           const me = await res.json();
-          if (me && me.auth) { setUser(me.username); setRole(me.role || 'member'); }
+          if (me && me.auth) {
+            setUser(me.username);
+            setRole(me.role || 'member');
+            // Switch to this user's own local cache (and adopt it, so an
+            // offline open never shows another account's cached data).
+            setStorageUser(me.username);
+            const cached = loadData();
+            if (cached) setAppData(normalize(cached));
+          }
         }
       } catch {
         // couldn't reach the server -> stay offline on the local cache
@@ -1410,7 +1461,16 @@ function App() {
           setAppData(normalize(server)); // adopt the server copy
           saveData(server);              // and cache it locally
         } else if (server === null) {
-          writeServerData(appData);      // nothing saved yet -> seed
+          if (user) {
+            // Fresh multi-user account: start it blank. Never seed from the
+            // local cache or INIT — that copies the family's data into it.
+            const blank = normalize(BLANK_INIT);
+            setAppData(blank);
+            saveData(blank);
+            writeServerData(blank);
+          } else {
+            writeServerData(appData);    // open mode: seed the shared file from current data
+          }
         }
         // server === undefined -> couldn't reach it; keep local, retry on change
       }
@@ -1440,6 +1500,7 @@ function App() {
     loadedRef.current = false;
     setUser(null);
     setRole(null);
+    setStorageUser('');
     setNeedsLogin(true);
     setAppData(INIT);
   };
@@ -1450,9 +1511,26 @@ function App() {
 
   const settings = appData.settings || DEFAULT_SETTINGS;
 
+  // Member accounts: their own page is "My Money", and when a parent has
+  // Family Sharing on they get a separate read-only "Family Details" tab.
+  const isMember = !!role && role !== 'parent' && role !== 'admin';
+  const [familyShared, setFamilyShared] = useState(false);
+  useEffect(() => {
+    if (!authOk || !isMember) { setFamilyShared(false); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/main-family', { headers: { ...authHeaders() }, credentials: 'include' });
+        if (!cancelled) setFamilyShared(res.ok);
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [authOk, isMember]);
+
   // Tabs are filtered by the feature toggles; Settings is always available.
   const TABS = [
-    { id:'family', label:'Family Details' },
+    { id:'family', label: isMember ? 'My Money' : 'Family Details' },
+    ...(familyShared ? [{ id:'familyview', label:'Family Details' }] : []),
     ...(settings.showChores ? [{ id:'chores', label:'Chores' }] : []),
     { id:'settings', label:'Settings' },
   ];
@@ -1501,6 +1579,7 @@ function App() {
       </header>
       <main>
         {activeTab === 'family'   && <FamilyPane        data={appData.family} onChange={updateFamily} settings={settings} role={role} user={user}/>}
+        {activeTab === 'familyview' && <FamilyViewTab/>}
         {activeTab === 'chores'   && <ChoreBreakTab    data={appData.chores} onChange={updateChores}/>}
         {activeTab === 'settings' && <SettingsTab      settings={settings}   onChange={updateSettings} role={role}/>}
       </main>
